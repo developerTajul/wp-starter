@@ -1,13 +1,13 @@
 ---
 name: edit-form-builder
-description: Builds the Edit Form feature for a module (route, index link, controller edit action, Query Service read, repository findById, response mapper, edit.blade.php). Use when asked to add or implement the edit form for a module.
+description: Builds the Edit Form feature for a module (route, index link, controller edit action, Query Service read, repository findById, response mapper, edit.php view). Use when asked to add or implement the edit form for a module.
 ---
 
 # Task: Implement `{ModuleName}` Edit Form Feature
 
 Implement the `{ModuleName}` Edit Form feature based on the following specifications. **Ensure strict adherence to our Hexagonal Architecture.**
 
-> **This work follows the Rich Domain Model.** Business rules live in the Entity, and Services are orchestrators only. The edit form is a **read** use case, so it goes through a Query Service. Read `AGENTS.md`, and load `.claude/rules/02-framework-adapter-laravel.txt` (route and Eloquent mapping rules), `05-rich-domain-and-services.txt`, and `06-ports-and-portability.txt` before writing code.
+> **This work follows the Rich Domain Model.** Business rules live in the Entity, and Services are orchestrators only. The edit form is a **read** use case, so it goes through a Query Service. Read `AGENTS.md`, and load `.claude/rules/02-framework-adapter-wordpress.txt` (routing, nonce, `$wpdb` mapping), `05-rich-domain-and-services.txt`, and `06-ports-and-portability.txt` before writing code.
 
 > **Autonomous runs:** when this skill is executed as a plan step (Autonomous Execution Mode), also follow `.claude/rules/09-autonomous-execution.txt`: put the verification checklist into the step report's Self-check table with evidence, write the step report, and record decisions in `docs/ai-reports/DECISIONS.md`. Where this skill says to stop and ask or tell the developer, apply 09 instead: additive Shared additions and the wiring files are in scope (A4) and are done and recorded, and only the hard stops in A10 halt the run.
 
@@ -26,9 +26,9 @@ Implement the `{ModuleName}` Edit Form feature based on the following specificat
 
 1. **Query Service.** Loading the edit form is a read. It goes in `{ModuleName}QueryService`. No transaction, no events, no queue, no write call.
 2. **Service is an orchestrator.** Load, map to a ResponseDTO, return. Do not put business rules in it.
-3. **ResponseDTO only.** The Service returns `Result` carrying `{ModuleName}ResponseDTO`. The Controller and the Blade view never receive an Entity or an Eloquent model.
+3. **ResponseDTO only.** The Service returns `Result` carrying `{ModuleName}ResponseDTO`. The Controller and the view never receive an Entity or a storage row.
 4. **Domain error keys.** `Result` `errorCode` holds domain keys (e.g. `{MODULE}_NOT_FOUND`), never raw HTTP statuses like `'404'`. The Controller translates keys to responses.
-5. **Ports only.** Core code (Domain and Application) uses `...Contract` ports and imports nothing from Laravel or WordPress. Eloquent stays in Infrastructure.
+5. **Ports only.** Core code (Domain and Application) uses `...Contract` ports and imports nothing from Laravel or WordPress. `$wpdb` access stays in Infrastructure.
 6. **Constructor injection.** The Controller gets its Service(s) and Mapper contract through the constructor. `edit()` takes only the route id.
 7. **Legacy modules.** If `{ModuleName}` is an older module (single `{ModuleName}Service`, no `{ModuleName}QueryService`), add `get{ModuleName}ById` to the existing Service. Do not split it or migrate it unless the prompt asks. All other rules in this file still apply.
 
@@ -36,19 +36,46 @@ Implement the `{ModuleName}` Edit Form feature based on the following specificat
 
 ## Task 1: Routing
 
-Ensure a `GET` route exists for the edit action. Routes are declared with `Route::resource()` inside the existing middleware/prefix/name group — **do not** hand-write a per-verb line.
+Ensure a `GET` route exists for the edit action. It is a **hidden admin screen**, and this shape
+is not optional — the hide is what stops WordPress drawing a menu item:
 
 | Key | Value |
 |---|---|
-| Route | `/admin/{module}/{{{entity}}}/edit` |
-| Name | `admin.{module}.edit` |
+| Route | `Route::get({ModuleName}Controller::EDIT_SLUG, ...)` |
+| Name | `{module}.edit` |
 | Controller Action | `{ModuleName}Controller@edit` |
 
 ```php
-Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
-    Route::resource('{module}', {ModuleName}Controller::class);
-});
+// Hidden: the screen is reached with an id on the query string, so it has
+// no fixed link a menu entry could carry. Without this the route registers
+// as a top-level menu of its own and WordPress draws an "Edit {module}"
+// item that goes nowhere.
+Route::get({ModuleName}Controller::EDIT_SLUG, [{ModuleName}Controller::class, 'edit'])
+    ->name('{module}.edit')
+    ->withOptions([
+        'page_title' => 'Edit {module}',
+        'menu_title' => 'Edit {module}',
+        'capability' => {ModuleName}Controller::CAPABILITY,
+        'hidden'     => true,
+    ]);
 ```
+
+Three things this shape encodes (`02-framework-adapter-wordpress.txt` s7):
+
+- **`hidden => true` is load-bearing.** Omit it and the screen appears as its own top-level menu
+  entry pointing at a URL that cannot render without an id.
+- **The path comes from a class constant** (`EDIT_SLUG`), as the live `CompanyController` does, so
+  the route path and the controller's own links cannot drift.
+- **A get-screen carries no nonce** — it changes nothing. Only `POST` write routes carry
+  `->middleware(['nonce:' . ...])`. The id arrives on the query string, which is why the screen
+  has no fixed link.
+
+Routes are declared with the `Route::` facade (`Framework\Support\Facades\Route`) inside the
+existing admin group. Never call `register_rest_route()`/`add_menu_page()` directly in `routes/`
+or a controller — the framework's `Route::` adapter is what calls them underneath.
+
+Cross-check the live reference: `routes/web.php` (`CompanyController::EDIT_SLUG`) and
+`app/Http/Controllers/Admin/CompanyController.php::edit()`.
 
 If the module's resource is already registered with `->only([...])`, add `'edit'` to it (and `'update'` later with the update feature). If it uses `->except([...])`, remove `'edit'` from it.
 
@@ -56,45 +83,64 @@ If the module's resource is already registered with `->only([...])`, add `'edit'
 
 ## Task 2: Index View Update
 
-**File:** `resources/views/backend/pages/{module}/index.blade.php`
+**File:** `views/{module}/index.php` — plain PHP templates, **not** Blade. There is no
+`resources/views/`, no `.blade.php`, and no template engine.
 
-Update the "Edit" button in the index view table. Change the `href` attribute from `"#"` to point to the `admin.{module}.edit` route, passing the `{entity}` ID.
+Update the "Edit" action in the index view table so it points at the edit screen with the row id.
+The id travels on the **query string**, because the edit screen has no fixed link (Task 1):
 
-```blade
-<a href="{{ route('admin.{module}.edit', ${entity}->id) }}" class="btn btn-primary">Edit</a>
+```php
+<?php // $editUrlFor($company->id) appends the id param to the screen URL. ?>
+<a href="<?= e($editUrlFor($company->id)) ?>" class="button">Edit</a>
 ```
 
-`${entity}` in the index is the `{ModuleName}ResponseDTO` the index already receives. Do not change what the index passes to the view.
+- The URL is built by a view closure (`$editUrlFor`) from variables the controller passes
+  (`$editUrl`, `$editPageParam`, `$editPageValue`, `$editIdParam`) — do **not** hardcode a URL or
+  a query-string key in the view.
+- Escape every interpolated value with `e()`.
+- `${entity}` in the index is the `{ModuleName}ResponseDTO` the index already receives. Do not change what the index passes to the view.
+
+Cross-check the live reference: `views/company/index.php` (`$editUrlFor`).
 
 ---
 
 ## Task 3: Controller Implementation
 
-**File:** `{ModuleName}Controller.php`
+**File:** `app/Http/Controllers/Admin/{ModuleName}Controller.php`
 
-> **Namespace/Imports Note:** Ensure the controller imports `View`, `RedirectResponse`, and `Result` correctly — do not invent or assume a namespace; verify it against the existing codebase.
+> **Namespace/Imports Note:** Ensure the controller imports `ResponseInterface` and `Result` correctly — do not invent or assume a namespace; verify it against the existing codebase.
 
 Implement the `edit` method following the logic below (the code block is a reference — verify exact `Result`/return-type signatures against AGENTS.md and the codebase). The method must:
 
-1. **Delegate to the Query Service** — call `${entity}QueryService->get{ModuleName}ById($id)`. The Controller must never talk to the Repository directly.
-2. **Get dependencies through the constructor.** Add `{ModuleName}QueryServiceContract` to the Controller's constructor (constructor property promotion) if it is not already injected - the CONTRACT, never the concrete Service class. Do not inject it through the method.
-3. **Check for failure** using `$result->isFailure()` with a guard clause. On failure, redirect back to `admin.{module}.index` with a flashed `error` message taken from `$result->message` — do not construct a custom error message here.
-4. **Extract the data** from `$result->data` only after confirming success.
-5. **Return the edit view**, passing the `{entity}` ResponseDTO via `compact()`.
-6. **Never catch exceptions here** — error handling belongs to the Service layer; the Controller only reacts to the `Result` object.
+1. **Read the id from the request** through the controller's own `submittedId()`/`toPositiveInt()` guard (it arrives on the query string, not as a route parameter), and guard `null` before calling the Query Service.
+2. **Delegate to the Query Service** — call `${entity}QueryService->get{ModuleName}ForEdit($id)`. The Controller must never talk to the Repository directly.
+3. **Get dependencies through the constructor.** Add `{ModuleName}QueryServiceContract` to the Controller's constructor (constructor property promotion) if it is not already injected - the CONTRACT, never the concrete Service class. Do not inject it through the method.
+4. **Check for failure** using `$result->isFailure()` with a guard clause. On failure, redirect to `{module}.index` with a flashed `error` message taken from `$result->message()` — do not construct a custom error message here.
+5. **Read the data** with `$result->getData()` (a method), only after confirming success.
+6. **Return the edit view** through the project's `view()` helper, passing the DTO's fields plus the form wiring the shared layout needs.
+7. **Never catch exceptions here** — error handling belongs to the Service layer; the Controller only reacts to the `Result` object.
 
 ```php
-public function edit(int $id): View|RedirectResponse
+public function edit(Request $request): ResponseInterface
 {
-    $result = $this->{entity}QueryService->get{ModuleName}ById($id);
+    $id = $this->submittedId($request);
 
-    if ($result->isFailure()) {
-        return redirect()->route('admin.{module}.index')->with('error', $result->message);
+    if ($id === null) {
+        return redirect()->route('{module}.index')->with('error', '{ModuleName} was not selected.');
     }
 
-    ${entity} = $result->data;
+    $result = $this->{entity}QueryService->get{ModuleName}ForEdit($id);
 
-    return view('backend.pages.{module}.edit', compact('{entity}'));
+    if ($result->isFailure()) {
+        return redirect()->route('{module}.index')->with('error', $result->message());
+    }
+
+    ${entity} = $result->getData();
+
+    return view('{module}.edit', [
+        '{entity}' => [/* the DTO's fields, mapped to the view's expected keys */],
+        ...$this->formWiring(self::UPDATE_ACTION, $this->editScreenUrl(${entity}->id)),
+    ])->withTitle('Edit {module}');
 }
 ```
 
@@ -156,26 +202,28 @@ public function get{ModuleName}ById(int $id): Result
 
 ## Task 5: Repository Layer Implementation
 
-**Files:** `{ModuleName}RepositoryContract.php` (port) and `{ModuleName}Repository.php` (adapter)
+**Files:** `{ModuleName}QueryContract.php` (read port, in `Application/Contracts/`) and
+`Wp{ModuleName}ReadRepository.php` (adapter, in `Infrastructure/Repositories/`)
 
-Declare `findById(int $id): ?{ModuleName}Entity` on the contract (only if it is not already declared), then implement it in the repository (the code block is a reference — verify the mapper's `toEntity` signature against AGENTS.md and the codebase). The method must:
+Declare `findById(int $id): ?{ModuleName}Entity` on the contract (only if it is not already declared), then implement it in the read adapter (the code block is a reference — verify the mapper's `toEntity` signature against AGENTS.md and the codebase). The method must:
 
-1. **Fetch the raw record** using the internal `findRecord($id)` helper (Eloquent lookup lives here, not in the Service).
-2. **Return `null` immediately** if no record is found — do not throw, do not return an empty Entity.
-3. **Convert the Model to a Domain Entity** via `$this->mapper->toEntity($model->getAttributes())` (raw column values; never `toArray()`, which applies `$hidden`, casts, and date serialization) — the Repository must never return a raw Eloquent Model to the Service layer.
+1. **Fetch the raw row** through `$wpdb` in the read adapter — not Eloquent, not a Model. The adapter extends `BaseReadRepository` and owns its own `$wpdb` read query (`02-framework-adapter-wordpress.txt` s7); the Service never sees a row.
+2. **Return `null` immediately** if no row is found — do not throw, do not return an empty Entity.
+3. **Convert the raw row to a Domain Entity** via the EntityMapper (`$this->mapper->toEntity($row)`, taking the raw column values) — the Repository must never return a raw row/array to the Service layer.
 4. **Return type must stay `?{ModuleName}Entity`** — nullable, never a bare Entity or a Result object (Result belongs to the Service layer, not the Repository).
-5. **Catch framework-specific failures** inside the adapter and rethrow them as a standard `RuntimeException`. Never swallow them silently.
+5. **Catch storage failures** inside the adapter and rethrow them as a standard `RuntimeException`. Never swallow them silently (§11).
+6. **Prepare every value.** No interpolation into SQL; use the base helpers or `$wpdb->prepare()`.
 
 ```php
 public function findById(int $id): ?{ModuleName}Entity
 {
-    ${entity}Model = $this->findRecord($id);
+    $row = $this->fetchRow($id); // adapter-private $wpdb read; prepared, never interpolated
 
-    if (!${entity}Model) {
+    if ($row === null) {
         return null;
     }
 
-    return $this->mapper->toEntity(${entity}Model->getAttributes());
+    return $this->mapper->toEntity($row);
 }
 ```
 
@@ -196,15 +244,22 @@ Ensure the `toResponseDTO` method in `{ModuleName}ResponseMapper` utilizes `Stor
 
 ## Task 7: Create Edit View
 
-**File:** `resources/views/backend/pages/{module}/edit.blade.php`
+**File:** `views/{module}/edit.php` — plain PHP, rendered through the project's `view()` helper
+and wrapped by `views/layout.php` as `$content`. **No** Blade: no `@csrf`, no `@method`, no
+`{{ }}`, no `resources/views/`.
 
 Create the edit view file:
 
-- Build a form pre-filled with the `${entity}` ResponseDTO data (`{FieldList}`), and display any existing file/image URL fields. Use `old('field', ${entity}->field)` so validation failures keep what the user typed.
-- Include a CSRF token and the `@method('PUT')` directive for the future update submission.
+- Build a form pre-filled with the `${entity}` data (`{FieldList}`), and display any existing file/image URL fields. Read submitted values back through the project's `old('field', default)` helper so a rejected submission keeps what the user typed.
+- Include the **nonce field** and the form `action` supplied by the controller's form wiring —
+  there is no `@csrf` directive and no `PUT` method. A WordPress admin form posts via
+  `admin-post.php`; the update route is a `POST` carrying the nonce.
 - **Form Enctype:** If the module involves file/image upload, the form tag must explicitly include `enctype="multipart/form-data"`. Without it, upload requests will not work.
-- **Form Action:** Keep the form's `action` attribute as `action="#"` for now, so no `RouteNotFoundException` occurs when rendering the form before the update route is created. Put a visible `{{-- TODO: point to admin.{module}.update when the update feature is built --}}` comment next to it.
+- **Form Action:** Do not invent one and do not leave `action="#"`. Pass the real action in from the controller's `formWiring(self::UPDATE_ACTION, ...)` and `$formAction` view variable, as the live `CompanyController::edit()` does. If the update route genuinely does not exist yet, leave a visible `<?php // TODO: point to the {module} update route when it is built. ?>` comment rather than a silent placeholder.
+- Escape every output value with `e()`; render per-field errors through `field_error()`/`field_class()` (`view-error-rendering-convention`), not a hand-rolled `isset()`.
 - The view reads only ResponseDTO properties. It never calls Entity methods and never contains a business rule.
+
+Cross-check the live reference: `views/company/edit.php`.
 
 ---
 
@@ -221,7 +276,7 @@ The agent must self-verify against every item below **by checking the actual gen
 - [ ] **Code snippets in this file are reference implementations, not literal code.** Verify every signature and convention against AGENTS.md and the existing codebase before writing — AGENTS.md is the style authority, not this template.
 - [ ] **No invented method signatures.** Every method called (`findById`, `toResponseDTO`, `Result::failure`, etc.) must match the exact signature already defined elsewhere in the codebase — never assume a signature; check first.
 - [ ] **No invented namespaces/imports.** All `use` statements must be verified against the actual class locations, not guessed from naming convention.
-- [ ] **Route declared through `Route::resource()`** inside the existing group. No hand-written per-verb edit route.
+- [ ] **Route declared as a hidden admin screen** (`Route::get(...EDIT_SLUG...)` with `->withOptions(['hidden' => true])`) inside the existing group. No `Route::resource()`, and no direct `register_rest_route()` call.
 - [ ] **Edit is a read use case.** The logic is in the Query Service (or the existing single Service for legacy modules), with no transaction, event, queue, or write call.
 - [ ] **Controller gets its Service through the constructor** and uses a guard clause on `Result->isFailure()`.
 - [ ] **No skipped error handling.** The try/catch and `Result` failure paths must remain exactly as specified — no shortcuts that swallow exceptions or return raw models instead of `Result`.
@@ -231,7 +286,8 @@ The agent must self-verify against every item below **by checking the actual gen
 - [ ] **Form enctype present when file uploads exist.**
 - [ ] **Placeholder route (`action="#"`) used only until the real update route exists** — flagged with a visible TODO, not left silently.
 - [ ] **No fabricated field names.** Only use `{FieldList}` fields that actually exist on the entity/migration — verify against the schema before writing view/form code.
-- [ ] **CSRF + `@method('PUT')` included** in every edit form without exception.
+- [ ] **Nonce field present** in every edit form without exception; the form posts to the real `admin-post.php` action passed in by the controller, not `action="#"`.
+- [ ] **The view is plain PHP** (`views/{module}/edit.php`), with `e()` escaping and the project's `old()`/`field_error()` helpers — no Blade, no `@csrf`, no `@method`, no `{{ }}`.
 - Unit tests are paused (`AGENTS.md` - UNIT TESTING POLICY). Do not write or claim them.
 - [ ] After adding files under a new namespace path, run `composer dump-autoload`.
 

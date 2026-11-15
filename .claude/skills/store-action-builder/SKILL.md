@@ -9,7 +9,7 @@ description: Implements the store (create form submit / POST) action for an exis
 
 This skill safely implements the data-saving workflow (Form Submit/POST) for an existing module. It generates request validation, the Request DTO, the Request Mapper with its contract, and appends the `store()` method with its POST route, without destructively overwriting existing delivery-layer code. It also builds the use-case side that the action depends on (Entity `create()`, Repository `create()`, Command Service `create{ModuleName}`) when it does not exist yet, so the action works end to end, like the delete, edit, and update skills.
 
-> **This work follows the Rich Domain Model.** Business rules (valid state, invariants, derived values) live in the Entity, never in the FormRequest, Controller, or Service. The store action is a **write** use case, so it goes through the Command Service. Read `AGENTS.md`, and load `.claude/rules/02-framework-adapter-laravel.txt` (route and Eloquent mapping rules), `04-crud-pipeline.txt`, `05-rich-domain-and-services.txt`, `06-ports-and-portability.txt`, and `08-events-and-queues.txt` before writing code.
+> **This work follows the Rich Domain Model.** Business rules (valid state, invariants, derived values) live in the Entity, never in the FormRequest, Controller, or Service. The store action is a **write** use case, so it goes through the Command Service. Read `AGENTS.md`, and load `.claude/rules/02-framework-adapter-wordpress.txt` (routing, nonce, views, `$wpdb`), `04-crud-pipeline.txt`, `05-rich-domain-and-services.txt`, `06-ports-and-portability.txt`, and `08-events-and-queues.txt` before writing code.
 
 > **Autonomous runs:** when this skill is executed as a plan step (Autonomous Execution Mode), also follow `.claude/rules/09-autonomous-execution.txt`: put the verification checklist into the step report's Self-check table with evidence, write the step report, and record decisions in `docs/ai-reports/DECISIONS.md`. Where this skill says to stop and ask or tell the developer, apply 09 instead: additive Shared additions and the wiring files are in scope (A4) and are done and recorded, and only the hard stops in A10 halt the run.
 
@@ -29,8 +29,8 @@ This skill safely implements the data-saving workflow (Form Submit/POST) for an 
 - **Separation of Concerns (Hexagonal Architecture):** The HTTP Controller stays thin: validate (FormRequest) -> Mapper builds the DTO -> ONE Command Service method -> translate the `Result` into a redirect. It never calls the Repository and never contains a business rule.
 - **Vertical slice (build what is missing):** The Controller calls `{ModuleName}CommandService::create{ModuleName}(DTO)`. Read what exists first. If that method already exists, reuse it and read its real signature. If it does not (the usual case right after the module scaffold, where the Service and Repository are empty skeletons), build the use-case side in Step 4, following 04 (STEP 2-3) and 05. Append only; never overwrite an existing method.
 - **Domain error keys:** The Service's `Result` `errorCode` holds domain keys (e.g. `{MODULE}_SLUG_CONFLICT`), never raw HTTP statuses.
-- **Core stays framework-free:** No `Illuminate\*` import in `core/` Domain/Application. The FormRequest and Controller are delivery code under `app/`. The Request DTO and the MapperContract live in Core.
-- **Route Binding:** Once the `store` route is defined, update the `create.blade.php` form action from `action="#"` to the named route.
+- **Core stays framework-free:** No `Illuminate\*` or WordPress symbol in `core/` Domain/Application. The FormRequest and Controller are delivery code under `app/`. The Request DTO and the MapperContract live in Core.
+- **Route Binding:** Once the `store` route is defined, update the `create.php` form action from `action="#"` to the real `admin-post.php` action the controller passes in, and wire its nonce field.
 
 ## Execution Steps
 
@@ -56,7 +56,7 @@ This skill safely implements the data-saving workflow (Form Submit/POST) for an 
 
 4. **Use-Case Side (Entity, Repository, Command Service) - build only what is missing:**
     - **Entity:** append the named constructor `{ModuleName}Entity::create(...)` to the `readonly` Entity. It enforces the creation invariants and returns a NEW Entity (no setters). Do not invent rules the business does not have. If something else reacts to creation, the Entity carries a plain-PHP `{ModuleName}CreatedEvent` (in `Domain/Events/`) in its events list. A new Entity has no id yet, so `id` is `?int` (03 and 05 R1: the scaffold already generates it that way). If an older Entity still declares `int $id`, widen it to `?int` as the ONE sanctioned edit to an existing property, and list it in your report.
-    - **Repository contract and adapter:** declare `create({ModuleName}Entity ${entity}): {ModuleName}Entity` on `{ModuleName}RepositoryContract`. Implement it in `{ModuleName}Repository` with `createRecord()` fed by `{ModuleName}EntityMapper::toPersistenceArray()`, and return `toEntity($model->getAttributes())`. Catch framework failures in the adapter and rethrow a standard `RuntimeException`. Map a duplicate-key (UNIQUE index) violation to the module's domain conflict exception instead (04 STEP 2, race-safe uniqueness).
+    - **Repository contract and adapter:** declare `create({ModuleName}Entity ${entity}): {ModuleName}Entity` on `{ModuleName}RepositoryContract`. Implement it in `Wp{ModuleName}WriteRepository` (which extends `BaseWriteRepository`) with the inherited `insert()` fed by `{ModuleName}EntityMapper::toPersistenceArray()`, then read the row back and return it through the mapper's `toEntity()`. Catch storage failures in the adapter and rethrow a standard `RuntimeException`. Map a duplicate-key (UNIQUE index) violation to the module's domain conflict exception instead (04 STEP 2, race-safe uniqueness).
     - **Command Service:** append `create{ModuleName}({ModuleName}CreateDTO ${entity}CreateDTO): Result` following 04 STEP 3 and the reference below. If a Shared port it needs (`SlugGeneratorContract`, `FileUploaderContract`, `EventDispatcherContract`) is not in the constructor yet, append it as a new promoted parameter at the END. Upload directory names are `private const` values at the top of the Service (AGENTS.md - INFRASTRUCTURE STRING ENCAPSULATION MANDATE).
     - **Domain exception:** if the schema has a unique slug and no `{ModuleName}SlugConflictException` exists, add it to `Domain/Exceptions/`.
 
@@ -115,19 +115,21 @@ public function create{ModuleName}({ModuleName}CreateDTO ${entity}CreateDTO): Re
 }
 ```
 
-    The whole create runs inside `TransactionManagerContract::run()` (AGENTS.md - MANDATORY TRANSACTION MANAGEMENT PROTOCOL): no manual `beginTransaction()`/`commit()`/`rollback()`, no `DB::` facade, failures after a write are thrown and converted OUTSIDE `run()`. Reuse `removeFileQuietly(?string $path)` and `dispatchEventsQuietly(array $events)` if the Service already has them. Otherwise add them: each performs its side effect, logs on failure, and never throws. Verify the real `Result`, mapper, and port signatures before writing.
+    The whole create runs inside the transaction boundary via the shared `executeInTransaction()` helper (AGENTS.md §10, MANDATORY): no manual `beginTransaction()`/`commit()`/`rollback()`, no `DB::` facade, failures after a write are thrown and converted OUTSIDE the transaction. Do not write `TransactionManagerContract::run()` inline in each method — `run()` plus the shared catch blocks live in ONE private `executeInTransaction()` (AGENTS.md §10 DRY). Reuse `removeFileQuietly(?string $path)` and `dispatchEventsQuietly(array $events)` if the Service already has them. Otherwise add them: each performs its side effect, logs on failure, and never throws. Verify the real `Result`, mapper, and port signatures before writing.
 
 5. **Safe Route Injection (`routes/web.php`):**
-    - Routes use `Route::resource()` inside the existing middleware/prefix/name group. Do NOT hand-write a `Route::post(...)` line.
-    - If the module's resource is registered with `->only([...])`, add `'store'` to it. If it uses `->except([...])`, remove `'store'` from it. If it has no restriction, change nothing.
+    - The store action is a **`POST` write route**, declared with the `Route::` facade (`Framework\Support\Facades\Route`) inside the existing admin group. Never call `register_rest_route()`/`add_menu_page()` directly.
+    - It carries a **nonce** named from a class constant, and the same constant is used for the form's nonce field, so the two cannot drift. A write route without `nonce:` must not be merged.
+    - WordPress's admin form path posts only `GET`/`POST`, which is why this is a `POST` to a dedicated `store` path and not a `PUT`/`PATCH` resource.
 
 ```php
-Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
-    Route::resource('{module}', {ModuleName}Controller::class)->only(['create', 'store']);
-});
+Route::post('{module}/store', [{ModuleName}Controller::class, 'store'])
+    ->name('{module}.store')
+    ->withOptions(['action' => {ModuleName}Controller::STORE_ACTION])
+    ->middleware(['nonce:' . {ModuleName}Controller::STORE_ACTION]);
 ```
 
-    This yields `POST /admin/{module}` named `admin.{module}.store`.
+Cross-check the live reference: `routes/web.php` (`companies/store`).
 
 6. **Safe Controller Injection (`App\Http\Controllers\Admin\{ModuleName}Controller`):**
 
@@ -147,9 +149,9 @@ Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
     - On success: redirect to `admin.{module}.index` with the success message. Verify first that this route exists in `routes/web.php`. If it does not, redirect to `admin.{module}.create` instead and flag it in your report. Never redirect to a missing route.
     - Never catch exceptions in the Controller.
 
-7. **View Update (`resources/views/backend/pages/{module}/create.blade.php`):**
-    - Use the project's real views directory (the one that holds `index.blade.php`). Verify it, do not guess.
-    - Change the form `action` from `#` to `{{ route('admin.{module}.store') }}`, keep `method="POST"` and `@csrf`, and remove the "store route not defined yet" reminder block left by the form scaffold.
+7. **View Update (`views/{module}/create.php`):**
+    - Use the project's real views directory (the one that holds `index.php`). Verify it, do not guess — plain PHP, no Blade, no `resources/views/`.
+    - Change the form `action` from `#` to the real `admin-post.php` action the controller passes in, keep `method="post"` and the **nonce field** (`$nonceField`), and remove the "store route not defined yet" reminder block left by the form scaffold. There is no `@csrf` directive.
     - Keep `enctype="multipart/form-data"` if and only if the schema has file/image columns. Change nothing else in the view.
 
 ## Unit Tests (moved to rule 07 - paused)
@@ -162,24 +164,24 @@ Claim only what you can point to in the code. A false claim is a defect.
 
 - [ ] `create{ModuleName}` was either already present (reused, with its real signature read) or built in Step 4 without overwriting any existing method.
 - [ ] Entity `create()` is a named constructor that enforces its invariants and returns a new `readonly` instance, with no setters.
-- [ ] Repository `create()` takes and returns an Entity, uses `toPersistenceArray()` / `toEntity($model->getAttributes())`, and rethrows framework failures as `RuntimeException`.
-- [ ] Command Service: the write runs inside `TransactionManagerContract::run()` with no manual `beginTransaction()`/`commit()`/`rollback()` and no `DB::` facade; failures after a write are thrown and converted OUTSIDE `run()`; a newly uploaded file is removed on failure; events are released BEFORE persisting and dispatched only after `run()` returns; and a failing cleanup or dispatch is logged without failing the create.
+- [ ] Repository `create()` takes and returns an Entity, is implemented in `Wp{ModuleName}WriteRepository` (extends `BaseWriteRepository`) via `insert()` + `toPersistenceArray()`, reads the row back through the mapper, and rethrows storage failures as `RuntimeException`.
+- [ ] Command Service: the write runs inside the transaction boundary via `executeInTransaction()` with no manual `beginTransaction()`/`commit()`/`rollback()` and no `DB::` facade; failures after a write are thrown and converted OUTSIDE the transaction; a newly uploaded file is removed on failure; events are released BEFORE persisting and dispatched only after the commit; and a failing cleanup or dispatch is logged without failing the create.
 - [ ] No existing method, route, binding, or constructor parameter was overwritten, reordered, or removed. Each appended constructor parameter is listed in the report.
 - [ ] FormRequest rules match the schema, skip PK/timestamps/domain-generated fields, and contain no business rule.
 - [ ] Request DTO is in `Application/DTOs/Requests/`, is a `readonly class` with promoted properties only, has NO static factory, types uploaded files `mixed`, and has a `with*()` clone for each derived field that exists in the schema.
 - [ ] The MapperContract accepts a plain `array $validatedData`, and the Mapper is the only place that builds the DTO from request data.
-- [ ] Route uses `Route::resource()` inside the existing group, with no hand-written `Route::post` line.
+- [ ] Route is a `POST` write route declared with `Route::post('{module}/store', ...)` inside the existing group, carrying `->withOptions(['action' => ...])` and `->middleware(['nonce:' . ...])`. No `Route::resource()`, no direct `register_rest_route()` call.
 - [ ] Controller receives the Command Service and `$mapper` through the constructor, `store()` takes only the FormRequest, and a guard clause is used instead of a ternary.
 - [ ] The success redirect target route exists (verified), or the fallback was used and flagged.
 - [ ] No framework import in Core; the contract is named `...Contract`; the binding was appended once.
-- [ ] The form action uses `route('admin.{module}.store')`, with `@csrf`, and `enctype` present only if the schema has file/image columns.
+- [ ] The form posts to the real `admin-post.php` action with its nonce field (no `@csrf`), in `views/{module}/create.php` — plain PHP, not Blade — with `enctype` present only if the schema has file/image columns.
 - [ ] Namespaces, imports, and signatures (`Result`, mapper, Service) were verified against the codebase, not guessed.
 - Unit tests are paused (`AGENTS.md` - UNIT TESTING POLICY). Do not write or claim them.
 - [ ] After adding files under a new namespace path, run `composer dump-autoload`.
 
 ## Output
 
-Deliver the generated code components cleanly. You MUST wrap each code component inside standard markdown code blocks (using backticks with the language, such as `php` and `blade`) to strictly preserve line breaks, indentation, and formatting. Keep conversational text to a minimum, and end with the filled-in verification checklist.
+Deliver the generated code components cleanly. You MUST wrap each code component inside standard markdown code blocks (using backticks with the language, such as `php` and `html`) to strictly preserve line breaks, indentation, and formatting. Keep conversational text to a minimum, and end with the filled-in verification checklist.
 
 ## Canonical Controller Pattern (Constructor Injection)
 

@@ -2,9 +2,9 @@
 
 Implement the `{ModuleName}` Delete feature based on the following specifications. Ensure strict adherence to our Hexagonal Architecture.
 
-> **This work follows the Rich Domain Model.** Business rules (for example "can this record be deleted?") live in the Entity, not in the Service. The Service is an orchestrator only. Read `AGENTS.md`, and load `.claude/rules/02-framework-adapter-laravel.txt` (route rules), `05-rich-domain-and-services.txt`, `06-ports-and-portability.txt`, and `08-events-and-queues.txt` before writing code.
+> **This work follows the Rich Domain Model.** Business rules (for example "can this record be deleted?") live in the Entity, not in the Service. The Service is an orchestrator only. Read `AGENTS.md`, and load `.claude/rules/02-framework-adapter-wordpress.txt` (routing, nonce, `$wpdb`), `05-rich-domain-and-services.txt`, `06-ports-and-portability.txt`, and `08-events-and-queues.txt` before writing code.
 
-> **Autonomous runs:** when this skill is executed as a plan step (Autonomous Execution Mode), also follow `.claude/rules/09-autonomous-execution.txt`: put the verification checklist into the step report's Self-check table with evidence, write the step report, and record decisions in `docs/ai-reports/DECISIONS.md`. Where this skill says to stop and ask or tell the developer, apply 09 instead: additive Shared additions and the wiring files are in scope (A4) and are done and recorded, and only the hard stops in A10 halt the run.
+> **Autonomous runs:** when this skill is executed as a plan step (Autonomous Execution Mode), also follow `.claude/rules/09-autonomous_execution.txt`: put the verification checklist into the step report's Self-check table with evidence, write the step report, and record decisions in `docs/ai-reports/DECISIONS.md`. Where this skill says to stop and ask or tell the developer, apply 09 instead: additive Shared additions and the wiring files are in scope (A4) and are done and recorded, and only the hard stops in A10 halt the run.
 
 > **On the code snippets below:** each one is a _reference implementation_ showing the expected logic, structure, and step order — it is **not** a literal drop-in. Before writing any method, verify the exact signatures (`Result`, mapper methods, logger calls, etc.) and style conventions against `AGENTS.md` and the existing codebase. If the real signature or convention differs from the reference, follow the real one — never the placeholder.
 
@@ -33,72 +33,123 @@ Implement the `{ModuleName}` Delete feature based on the following specification
 
 ## Task 1: Routing
 
-Ensure a `DELETE` route exists for the destroy action. Routes are declared with `Route::resource()` inside the existing middleware/prefix/name group — **do not** hand-write a per-verb line.
+Deletion is a **web** route in `routes/web.php`, not a REST endpoint: it is submitted by an
+admin screen form and must end in a redirect, not a JSON body. Routes are declared with the
+`Route::` facade (`Framework\Support\Facades\Route`) inside the existing admin group — the
+framework's `Route::` adapter is what calls `register_rest_route()`/`add_menu_page()` underneath,
+so never call those WordPress functions directly in `routes/` or a controller.
 
 | Key               | Value                            |
 | ----------------- | -------------------------------- |
-| Route             | `/admin/{module}/{{{entity}}}`   |
-| Name              | `admin.{module}.destroy`         |
+| Route             | `POST {module}/delete`           |
+| Name              | `{module}.destroy`               |
 | Controller Action | `{ModuleName}Controller@destroy` |
 
 ```php
-Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
-    Route::resource('{module}', {ModuleName}Controller::class);
-});
+Route::post('{module}/delete', [{ModuleName}Controller::class, 'destroy'])
+    ->name('{module}.destroy')
+    ->withOptions(['action' => {ModuleName}Controller::DESTROY_ACTION])
+    ->middleware(['nonce:' . {ModuleName}Controller::DESTROY_ACTION]);
 ```
 
-If the module's resource is already registered with `->only([...])`, add `'destroy'` to it. If it uses `->except([...])`, remove `'destroy'` from it.
+Three things this shape encodes, all mandatory (`02-framework-adapter-wordpress.txt` s7):
+
+- **`POST`, never `DELETE` or `GET`.** WordPress's admin form path submits via `admin-post.php`,
+  which supports only `GET`/`POST`; and a state-changing `GET` (a bare delete link) is a real
+  vulnerability, not a style choice.
+- **A nonce, named from a class constant.** `DESTROY_ACTION` is a `public const` on the
+  controller (`public const DESTROY_ACTION = 'company_destroy';` — public because `routes/web.php`
+  references it); the same constant is used for the form's nonce field, so the two cannot drift. A
+  delete route without `nonce:` must not be merged.
+- **A capability.** The surrounding `Route::group()` already carries
+  `->middleware(['auth', 'capability:...'])`; a new destroy route goes inside that group rather
+  than repeating the middleware.
+
+Cross-check the live reference: `routes/web.php` (`companies/delete`) and
+`app/Http/Controllers/Admin/CompanyController.php::destroy()`.
 
 ---
 
 ## Task 2: Index View Update (Frontend Confirmation)
 
-**File:** `resources/views/backend/pages/{module}/index.blade.php`
+**File:** `views/{module}/index.php` — plain PHP templates, **not** Blade. There is no
+`resources/views/`, no `.blade.php`, no `@csrf`/`@method` directive, and no template engine: a
+view is a `.php` file with `<?= e($value) ?>` for output escaping.
 
-Update the "Delete" button in the index view table. It must **not** be a simple `<a>` tag. It must be a discrete `<form>` submission using the `@method('DELETE')` directive.
+Delete must **not** be a plain `<a href>` — that is a state-changing `GET`. It must be a `<form>`
+`POST` carrying the nonce field and the row id.
 
-**Confirmation Popup:** Intercept the form submission (via inline JS `onsubmit`, or Alpine.js/jQuery depending on the project stack) to display a native or custom popup asking exactly: _"Are you sure to delete this data?"_. If the user cancels the popup, the form submission must be aborted.
+**One structural trap, and the reason the reference looks unusual:** the index table is already
+wrapped in the bulk-actions `<form>` that posts to `admin-post.php`, and **nested forms are
+illegal HTML**. So the per-row delete button cannot be its own `<form>` inside the table. Name a
+form rendered *below* the table and point the button at it with HTML5's `form` attribute:
 
-```html
-<form
-    action="{{ route('admin.{module}.destroy', ${entity}->id) }}"
-    method="POST"
-    onsubmit="return confirm('Are you sure to delete this data?');"
-    style="display:inline-block;"
->
-    @csrf @method('DELETE')
-    <button type="submit" class="btn btn-danger">Delete</button>
+```php
+<?php // Inside the row: a button that names a form of its own, rendered below the table. ?>
+<button type="submit"
+        form="<?= e($deleteFormIdFor($company->id)) ?>"
+        class="button-link submitdelete"
+        aria-label="Delete <?= e($company->name) ?>">Delete</button>
+```
+
+```php
+<?php // Below the table: one small POST form per row, each carrying that row's id. ?>
+<form id="<?= e($deleteFormIdFor($company->id)) ?>" method="post" action="<?= e($deleteFormAction) ?>">
+    <?= $deleteNonceField ?>
+    <input type="hidden" name="<?= e($deleteIdParam) ?>" value="<?= e((string) $company->id) ?>">
 </form>
 ```
 
-`${entity}` in the view is the `{ModuleName}ResponseDTO` the index already receives. Do not change what the index passes to the view.
+- **One form per row.** A single shared form would submit only the last rendered id.
+- The nonce field and the form action are passed in as view variables (`$deleteNonceField`,
+  `$deleteFormAction`, `$deleteIdParam`) by the controller — do not hardcode a nonce name or URL
+  in the view; read them from the DTO/variables the index already receives.
+- A browser that ignores the `form` attribute submits the *bulk* form instead, which is the safe
+  failure direction (it carries the bulk nonce), never an unnonced delete.
+
+**Confirmation popup:** the confirmation is the screen's own behaviour, not a required custom
+modal. If the module wants one, use a plain `onsubmit` confirm on the row form; do **not**
+introduce Alpine.js/jQuery — this project ships no JS framework.
 
 ---
 
 ## Task 3: Controller Implementation
 
-**File:** `{ModuleName}Controller.php`
+**File:** `app/Http/Controllers/Admin/{ModuleName}Controller.php` (admin screens live under the
+`Admin\` sub-namespace; a REST controller would live under `Api\`).
 
-> **Namespace/Imports note:** ensure the controller imports `RedirectResponse` and `Result` correctly — do not invent or assume a namespace; verify it against the existing codebase.
+> **Namespace/Imports note:** ensure the controller imports `ResponseInterface` and `Result` correctly — do not invent or assume a namespace; verify it against the existing codebase.
 
 Implement the `destroy` method following the logic below. The method must:
 
-- **Delegate to the Command Service** — call `${entity}CommandService->delete{ModuleName}($id)`. The Controller must never talk to the Repository directly.
-- **Receive dependencies through the constructor.** `{ModuleName}CommandServiceContract` is constructor-injected (with constructor property promotion) - the CONTRACT, never the concrete Service class. `destroy()` takes only the route id.
-- **Handle the `Result`** — redirect back to `admin.{module}.index`. Flash an error message if `$result->isFailure()`, otherwise a success message, extracting the message directly from the `Result` object.
+- **Read the submitted id from the request** (it is a `POST` body field, not a route parameter —
+  a web delete route has no `{id}` path segment) through the controller's own
+  `submittedId()`/`toPositiveInt()` guard, so a missing or non-numeric id cannot reach the
+  Service.
+- **Delegate to the Command Service** — call `${entity}CommandService->delete{ModuleName}($id)`, injecting `{ModuleName}CommandServiceContract` (the CONTRACT, never the concrete Service class) via constructor property promotion.
+- **Handle the `Result`** — redirect to `{module}.index`, flashing `error` on
+  `$result->isFailure()` and `notice` on success. The key is `notice`, not `success`: the layout
+  renders `notice` for a non-failing badge, and `success` is not read.
+- **`Result::message()` is a method call**, not a property.
 - **Use a guard clause**, not a ternary.
 - **Never catch exceptions here** — error handling belongs to the Service layer; the Controller only reacts to the `Result` object.
 
 ```php
-public function destroy(int $id): RedirectResponse
+public function destroy(Request $request): ResponseInterface
 {
+    $id = $this->submittedId($request);
+
+    if ($id === null) {
+        return redirect()->route('{module}.index')->with('error', '{ModuleName} was not selected.');
+    }
+
     $result = $this->{entity}CommandService->delete{ModuleName}($id);
 
     if ($result->isFailure()) {
-        return redirect()->route('admin.{module}.index')->with('error', $result->message);
+        return redirect()->route('{module}.index')->with('error', $result->message());
     }
 
-    return redirect()->route('admin.{module}.index')->with('success', $result->message);
+    return redirect()->route('{module}.index')->with('notice', $result->message());
 }
 ```
 
@@ -155,17 +206,17 @@ readonly class {ModuleName}DeletedEvent
 
 Implement the `delete{ModuleName}` method following the logic below. The method must:
 
-1. **Fetch the entity first** — inside `TransactionManagerContract::run()`, call `{entity}Repository->findByIdForUpdate($id)` (locking read) to ensure it exists before attempting deletion (and to retrieve file paths if file cleanup is necessary).
-2. **Handle the not-found case** — if the repository returns nothing, return `Result::failure()` with the error key `{MODULE}_NOT_FOUND`.
-3. **Ask the Entity** — call `markAsDeleted()` (when Task 4 applies). The Entity throws `{ModuleName}CannotBeDeletedException` inside the closure. Catch it in its **own** `catch` block OUTSIDE `run()` and convert it to `Result::failure()` with `{MODULE}_CANNOT_BE_DELETED`.
-4. **Execute deletion** — call `{entity}Repository->delete($entity)`. If it returns `false`, return `Result::failure()` with `{MODULE}_DELETE_FAILED`.
+1. **Fetch the entity first** — inside the transaction callback, call `{entity}Repository->findByIdForUpdate($id)` (locking read) to ensure it exists before attempting deletion (and to retrieve file paths if file cleanup is necessary).
+2. **Handle the not-found case** — if the repository returns nothing, return `Result::failure()` with the error key `{MODULE}_NOT_FOUND`. This is a guard **before** any write, so returning `Result::failure()` from inside the closure is correct here.
+3. **Ask the Entity** — call `markAsDeleted()` (when Task 4 applies). The Entity throws `{ModuleName}CannotBeDeletedException` inside the closure. Catch it in its **own** `catch` block and convert it to `Result::failure()` with `{MODULE}_CANNOT_BE_DELETED`.
+4. **Execute deletion** — call `{entity}Repository->delete($id)`. The port takes the **id**, not the Entity: the use case has no need for the row's state, so hydrating an entity to satisfy the port is work nobody reads. The port returns `void` and throws on failure — there is no `false` return to check.
 5. **File cleanup (if applicable)** — if the entity has files/images (e.g. thumbnails), delete them through `FileUploaderContract` **only after** the database deletion is confirmed (never before — if the deletion later failed, you would have removed a file the DB row still references).
 6. **Cleanup and events must not undo the delete.** Once the row is gone the use case succeeded. File cleanup and event dispatch each run in their own `try`/`catch`; a failure there is **logged** and the method still returns success. Never let those failures reach the generic `catch` and report a failed delete for a row that no longer exists.
-7. **Dispatch released Domain Events** (released from the Entity `markAsDeleted()` returned, before the repository call) through `EventDispatcherContract` **after** the delete is confirmed (after `run()` returns, i.e. after the commit). Skip this step when the module has no events.
-8. **Catch unexpected errors** — wrap the main flow in a `try`/`catch`. On `\Throwable`, log via `$this->logger->error()`, then return a generic `Result::failure()` with `{MODULE}_DELETE_ERROR`. Never expose the raw exception message.
+7. **Dispatch released Domain Events** (released from the Entity `markAsDeleted()` returned, before the repository call) through `EventDispatcherContract` **after** the delete is confirmed (after the transaction commits). Skip this step when the module has no events.
+8. **Catch unexpected errors** — `executeInTransaction()` already owns the generic `\Throwable` handling: it logs, cleans up, and returns a generic failure. Do not add a second `try`/`catch` for it.
 9. **Return `Result`** with `data: null` — delete has no payload, so there is no ResponseDTO to carry.
 
-> **Note on transactions:** every delete MUST run inside `TransactionManagerContract::run()` (AGENTS.md - MANDATORY TRANSACTION MANAGEMENT PROTOCOL). It loads the row and then deletes it, which is a read-then-write sequence, and a cascade adds more writes. Load with `findByIdForUpdate()` inside the closure, THROW domain exceptions so run() rolls back, catch them OUTSIDE `run()`, and never swallow a Throwable inside the closure after a write (run() would commit partial work). File cleanup and events run after `run()` returns.
+> **Note on transactions:** every delete MUST run inside the transaction boundary (AGENTS.md §10, MANDATORY). It loads the row and then deletes it, which is a read-then-write sequence, and a cascade adds more writes. This project does **not** write `TransactionManagerContract::run()` inline in each Service method: `run()` plus the shared catch blocks live in ONE private `executeInTransaction()` (AGENTS.md §10 DRY), and every write method calls it. Load with `findByIdForUpdate()` inside the closure, THROW domain exceptions so the transaction rolls back, and never swallow a Throwable inside the closure after a write (the transaction would commit partial work). File cleanup and events run after `executeInTransaction()` returns.
 
 ```php
 /**
@@ -176,14 +227,14 @@ public function delete{ModuleName}(int $id): Result
     $events = [];
     $filePath = null;
 
-    try {
-        $result = $this->transactionManager->run(function () use ($id, &$events, &$filePath) {
+    $result = $this->executeInTransaction(
+        operation: function () use ($id, &$events, &$filePath): Result {
             ${entity}Entity = $this->{entity}Repository->findByIdForUpdate($id);
 
             if (${entity}Entity === null) {
                 // A guard that runs before any write may return a failure from inside the closure.
                 return Result::failure(
-                    message: "{ModuleName} not found with ID: {$id}",
+                    message: $this->translator->translate(key: '{module}.not_found'),
                     errorCode: '{MODULE}_NOT_FOUND',
                 );
             }
@@ -193,41 +244,24 @@ public function delete{ModuleName}(int $id): Result
             $events = $deleted{ModuleName}Entity->releaseEvents(); // BEFORE the repository call; omit if no events
             $filePath = ${entity}Entity->thumbnail; // omit if no file/image field
 
-            if (!$this->{entity}Repository->delete($deleted{ModuleName}Entity)) {
-                return Result::failure(
-                    message: "Failed to delete the {ModuleName}. It might be in use.",
-                    errorCode: '{MODULE}_DELETE_FAILED',
-                );
-            }
+            $this->{entity}Repository->delete($id); // throwing port: void, no boolean to check
 
             return Result::success(
                 data: null,
-                message: "{ModuleName} deleted successfully.",
+                message: $this->translator->translate(key: '{module}.deleted'),
             );
-        });
-    } catch ({ModuleName}CannotBeDeletedException $exception) {
-        // run() has already rolled back.
-        return Result::failure(
-            message: $exception->getMessage(),
-            errorCode: '{MODULE}_CANNOT_BE_DELETED',
-        );
-    } catch (\Throwable $exception) {
-        $this->logger->error(
-            "Failed to delete {module} [ID: {$id}]: " . $exception->getMessage(),
-            ['exception' => $exception],
-        );
-
-        return Result::failure(
-            message: "We couldn't delete the {ModuleName} right now. Please try again.",
-            errorCode: '{MODULE}_DELETE_ERROR',
-        );
-    }
+        },
+        logMessage: '{ModuleName} deletion failed.',
+        fallbackMessageKey: '{module}.errors.delete_failed',
+        fallbackErrorCode: self::ERROR_DELETE_FAILED,
+        context: ['{entity}_id' => $id],
+    );
 
     if ($result->isFailure()) {
         return $result;
     }
 
-    // run() has committed and the row is gone. Side effects below are logged on failure and never turn this into a failure.
+    // The transaction committed and the row is gone. Side effects below are logged on failure and never turn this into a failure.
     $this->removeFileQuietly($filePath); // omit if no file/image field
     $this->dispatchEventsQuietly($events); // omit if no events
 
@@ -260,39 +294,87 @@ private function dispatchEventsQuietly(array $events): void
 }
 ```
 
-The Command Service constructor must receive `TransactionManagerContract`, `FileUploaderContract` (when the module has a file/image column) and `EventDispatcherContract` (when the module raises events), through constructor property promotion. If an adapter for a newly injected port is missing from `core/Shared/Infrastructure/`, create it.
+Two details the reference makes concrete, both required by AGENTS.md:
+
+- **`executeInTransaction()` is the shared private helper** (`operation`, `logMessage`,
+  `fallbackMessageKey`, `fallbackErrorCode`, `context`). It runs the closure inside
+  `TransactionManagerContract::run()`, catches `{ModuleName}CannotBeDeletedException` and
+  `\Throwable`, and returns the `Result`. Copy the real signature from
+  `core/Company/Application/Services/CompanyCommandService.php` rather than inventing it.
+- **User-facing text comes from `TranslatorContract`,** never a hardcoded English string in Core
+  (AGENTS.md §D5, §11). Keys live in `lang/<locale>/<module>.php`.
+
+The Command Service constructor must receive `TransactionManagerContract`, `TranslatorContract`,
+`LoggerContract`, `FileUploaderContract` (when the module has a file/image column) and
+`EventDispatcherContract` (when the module raises events), through constructor property
+promotion. If an adapter for a newly injected port is missing from `core/Shared/Infrastructure/`,
+create it.
 
 ---
 
 ## Task 6: Repository Layer Implementation
 
-**Files:** `{ModuleName}RepositoryContract.php` (port) and `{ModuleName}Repository.php` (adapter)
+**Files:** `core/{ModuleName}/Domain/Contracts/{ModuleName}RepositoryContract.php` (write port)
+and `core/{ModuleName}/Infrastructure/Repositories/Wp{ModuleName}WriteRepository.php` (adapter)
 
-Declare `delete({ModuleName}Entity ${entity}): bool` on the contract, then implement it in the repository. The method must:
+This project has **no Eloquent**. There is no `Model`, no `->save()`, no `->delete()` on a model,
+no `$fillable`, and no `findRecord()`. Both base classes sit over `$wpdb`
+(`02-framework-adapter-wordpress.txt` s7) and Fluent Database is **paused** (AGENTS.md §D6):
 
-- Return `false` immediately if the entity has no id.
-- Fetch the raw record using the internal `findRecord($id)` helper.
-- Return `false` immediately if no record is found.
-- Execute Eloquent `delete()` on the model.
-- Return a boolean (`true` on success, `false` on failure). Do **not** return `Result` objects from the repository.
-- Catch framework-specific failures and rethrow them as a standard `RuntimeException`. Never swallow them silently.
+| Class | Layer | Role |
+| --- | --- | --- |
+| `AbstractWpRepository` | Shared, Infrastructure | connection base: `db()`, `tableName()`, `escapeIdentifier()`. No read/write method. |
+| `BaseWriteRepository` | Shared, Infrastructure | extends the above: `insert()`, `write()`, `deleteRecord()`, `findRecordForUpdate()`, `rowExists()`, duplicate handling. |
+| `BaseReadRepository` | Shared, Infrastructure | currently empty; carries no write method, so the read/write boundary holds by *inheritance*, not discipline. |
+
+Declare on the contract — the port takes the **id** and returns `void`:
 
 ```php
-public function delete({ModuleName}Entity ${entity}Entity): bool
+/**
+ * Deletes a {entity} row.
+ *
+ * @throws \RuntimeException When the row cannot be deleted.
+ */
+public function delete(int ${entity}Id): void;
+```
+
+Implement in the adapter by extending `BaseWriteRepository` and delegating to the inherited
+`deleteRecord()` helper. The adapter holds **no business logic**: it moves rows, nothing more.
+
+```php
+/**
+ * @implements {ModuleName}RepositoryContract
+ */
+final class Wp{ModuleName}WriteRepository extends BaseWriteRepository implements {ModuleName}RepositoryContract
 {
-    if (${entity}Entity->id === null) {
-        return false;
+    public function delete(int ${entity}Id): void
+    {
+        $this->deleteRecord(${entity}Id, $this->tableName());
     }
 
-    ${entity}Model = $this->findRecord(${entity}Entity->id);
-
-    if (!${entity}Model) {
-        return false;
+    protected function tableName(): string
+    {
+        return self::TABLE;
     }
 
-    return (bool) ${entity}Model->delete();
+    private const TABLE = '...'; // private constant at the top of the class
 }
 ```
+
+Rules the generated adapter must satisfy:
+
+- **Extends exactly one base.** A write adapter extends `BaseWriteRepository`; a read adapter
+  extends `BaseReadRepository`. Never both ports on one class, and never a write method on a read
+  adapter.
+- **The `Wp` prefix** is mandatory (`Wp{ModuleName}WriteRepository`), per §D4.
+- **`deleteRecord()` returns `bool`, the port returns `void`** — let it throw. If the helper
+  returns `false`, throw a `\RuntimeException`; never swallow it silently (§11). The Service
+  never sees a `$wpdb`/vendor exception: Infrastructure translates storage failures, and a
+  duplicate-key failure becomes a Shared Domain exception (§11, NO VENDOR EXCEPTIONS IN CORE).
+- **Every value goes through a prepared statement.** No string interpolation into SQL; the base
+  class's `placeholderFor()`/`formatsFor()` exist for this. A raw interpolated identifier or
+  value is a security defect, not a style issue.
+- **`declare(strict_types=1);`** and `final` on the adapter class.
 
 ---
 
@@ -307,23 +389,30 @@ Testing is paused (`AGENTS.md` - UNIT TESTING POLICY). Do not write or claim tes
 The agent must self-verify against every item below **by checking the actual generated code**, not from memory. Claim only what the code really contains. A false claim is a defect.
 
 - [ ] Code snippets in this file are reference implementations, not literal code. Verify every signature and convention against `AGENTS.md` and the existing codebase before writing.
-- [ ] Route is declared through `Route::resource()` inside the existing group. No hand-written per-verb delete route.
-- [ ] No `<a>` tags for deletion. The delete action in the frontend uses a `<form>` with `@method('DELETE')` and `@csrf`.
-- [ ] Mandatory confirmation popup. The frontend form triggers _"Are you sure to delete this data?"_ before submitting.
-- [ ] Controller uses a guard clause on `Result->isFailure()`, not a ternary, and gets the Command Service through its constructor.
+- [ ] The route is a hand-written `Route::post('{module}/delete', ...)` in the existing `routes/web.php` admin group, with `->name()`, `->withOptions(['action' => ...])` and `->middleware(['nonce:' . {ModuleName}Controller::DESTROY_ACTION])`. No `Route::resource()`, and no direct `register_rest_route()`/`add_menu_page()` call.
+- [ ] Deletion is a `POST`, not a `GET` or a bare `<a href>`. A state-changing `GET` is a vulnerability.
+- [ ] No `<a>` tags for deletion. The delete action in the frontend is a `<form method="post">` carrying the nonce field and the row id.
+- [ ] The view is `views/{module}/index.php`, plain PHP — **no** `.blade.php`, no `@csrf`, no `@method`, no `resources/views/`.
+- [ ] The per-row delete form is rendered **outside** the bulk-actions form (nested forms are illegal HTML) and referenced with the button's `form` attribute; one form per row.
+- [ ] Controller reads the id from the POST body via its `submittedId()` guard (no `{id}` route parameter), guards `null` before calling the Service, and uses a guard clause on `$result->isFailure()`, not a ternary.
+- [ ] Controller flashes `notice` on success (not `success`) and calls `$result->message()` as a method.
 - [ ] Delete logic is in the Command Service, not a Query Service.
 - [ ] Business rules live in the Entity. The Service never reads entity fields to decide whether deletion is allowed.
 - [ ] Entity stays `readonly`; `markAsDeleted()` returns a new instance and never dispatches the event.
 - [ ] No bypassed validation in Service. The Service checks that the entity exists before issuing a delete command to the repository.
 - [ ] `errorCode` values are domain keys (`{MODULE}_...`), never raw HTTP statuses like `'404'`.
-- [ ] No layer leakage. Controller does not touch the Repository; Repository returns only booleans or Domain types, never `Result` objects.
-- [ ] Repository `delete()` takes the Entity, not a loose array or data object.
+- [ ] No layer leakage. Controller does not touch the Repository; Repository returns only domain types or `void`/booleans, never `Result` objects.
+- [ ] The write port's `delete()` takes the **id** (`int`), not an Entity or a loose array.
+- [ ] The adapter extends `BaseWriteRepository` (never `BaseReadRepository`, never both) and is named `Wp{ModuleName}WriteRepository`.
+- [ ] No `Model`, `$fillable`, `->save()`, `->delete()` on a model, or `DB::` facade anywhere. No `Framework\Database\*` import while Fluent is paused.
+- [ ] Every SQL value/identifier is prepared or escaped (`02-framework-adapter-wordpress.txt` s7). No interpolation into SQL.
 - [ ] No framework import or facade in Core Domain/Application. Ports use the `...Contract` suffix.
 - [ ] No skipped file cleanup. If the entity has an associated image/file, it is actually removed from storage after a successful database deletion — not left as a `TODO` comment.
-- [ ] File cleanup and event dispatch happen strictly _after_ confirmed deletion (after `run()` returns), never before.
+- [ ] File cleanup and event dispatch happen strictly _after_ the transaction commits, never before.
 - [ ] A failing file cleanup or event dispatch is logged and does not turn a completed delete into a failure.
-- [ ] No raw exception exposure. The `try`/`catch` in the Service catches `\Throwable` and returns a safe `Result::failure()` with its own error key.
-- [ ] The whole delete (lookup with `findByIdForUpdate()`, Entity rule, repository delete, cascade) runs inside `TransactionManagerContract::run()`, with no manual `beginTransaction()`/`commit()`/`rollback()` and no `DB::` facade; failures after a write are thrown and converted OUTSIDE `run()`.
+- [ ] No raw exception exposure. The generic `\Throwable` handling lives in the shared `executeInTransaction()`; the Service does not add a second one.
+- [ ] The whole delete (lookup with `findByIdForUpdate()`, Entity rule, repository delete, cascade) runs inside the transaction boundary via `executeInTransaction()`, with no manual `beginTransaction()`/`commit()`/`rollback()` and no `DB::` facade; failures after a write are thrown and converted OUTSIDE the transaction.
+- [ ] Core contains no hardcoded user-facing string: messages come from `TranslatorContract` with keys defined in `lang/<locale>/<module>.php`.
 - Unit tests are paused (`AGENTS.md` - UNIT TESTING POLICY). Do not write or claim them.
 - [ ] After adding files under a new namespace path, run `composer dump-autoload`.
 

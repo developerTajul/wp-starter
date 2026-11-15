@@ -429,3 +429,136 @@ principle is effectively unread. One row in the next skill-cleanup brief.
 **Proposed AGENTS.md change:** none.
 
 **Status:** OPEN — folds into the follow-up brief with D-2026-11-15-10.
+
+---
+
+## D-2026-11-15-12 — the plan's prescribed routing API does not exist in this project
+
+**Step:** `core/05-remaining-skills-cleanup`.
+**Type:** RULE CONFLICT (plan instruction vs. verified codebase).
+
+**Situation:** the plan orders `Route::resource()` replaced with "WordPress REST API routing
+(`register_rest_route()`)". Two checks contradict it. `register_rest_route()` appears **zero times**
+in `app/`, `routes/`, `core/` — it is called inside `framework/Routing/Adapters/RestApiRouterAdapter.php:119`
+and `framework/Routing/Router.php:238/266`, i.e. it is an implementation detail the framework's
+`Route::` facade wraps. And the actions in question (delete, store, update) are **web** routes in
+`routes/web.php` that end in a redirect, not REST endpoints: `Route::post('companies/delete', ...)`
+with `->withOptions(['action' => ...])` and `->middleware(['nonce:' . ...])`. A skill teaching
+`register_rest_route()` would produce code no module in this project contains, and would misplace a
+web form handler onto a REST route.
+
+**Options considered:** (a) follow the plan literally and teach `register_rest_route()`;
+(b) rewrite against the `Route::` facade as `routes/web.php` actually uses it; (c) teach both with a
+note on when REST is right.
+
+**Decision:** (b), after raising it with the developer, who chose "Route:: facade, per real code".
+REST endpoints already exist for reads (`routes/api.php`, `LeadController`), so a future REST-route
+skill has a real reference; this step's five skills are all web/admin screens.
+
+**Basis:** 09 A9 precedence 1 (the developer's explicit instruction in the current brief) applied to
+the plan's own conflict; §11 (adapters isolate framework detail) argues against teaching the raw
+WordPress function in a delivery skill.
+
+**Impact:** all five skills' routing sections rewritten against `routes/web.php` with a named live
+cross-reference. Reversible; no code touched.
+
+**Proposed AGENTS.md change:** none — the correction belongs in the plan template.
+
+**Status:** OPEN — plan wording to fix if a similar brief is written.
+
+---
+
+## D-2026-11-15-13 — the plan's prescribed `$wpdb` helpers are not callable from a Service
+
+**Step:** `core/05-remaining-skills-cleanup`.
+**Type:** RULE CONFLICT (plan instruction vs. §9/§11 layering).
+
+**Situation:** the plan orders Eloquent methods replaced with "our custom `$wpdb` helpers
+(`findRecordForUpdate`, `write`, `insert`)". Those three exist — but as `protected` methods on
+`BaseWriteRepository` (`core/Shared/Infrastructure/Repositories/BaseWriteRepository.php:247`, `:144`,
+`:93`), which is **Infrastructure**. A Service that called them would be both a fatal visibility
+error and a §9 boundary violation (a Command Service reaching past its port into the adapter's base
+class). The live vocabulary is two-layered: the Service calls the **port**
+(`CompanyRepositoryContract::delete(int $companyId): void`), and the adapter calls the helper
+(`$this->deleteRecord($companyId, ...)`).
+
+**Options considered:** (a) teach the helpers at every layer, as written; (b) teach the port in
+Services and the helpers in adapters; (c) teach only the port, leaving helper mechanics to rule 03.
+
+**Decision:** (b), after raising it with the developer, who chose "Service calls the port; adapter
+uses the helpers". The skills' repository tasks now show both layers explicitly, which is also what
+makes the CQRS split legible to an agent.
+
+**Basis:** 09 A9 precedence 1 (developer's instruction in the brief, resolving the plan's conflict);
+AGENTS.md §9 (port split) and §11 (ports and adapters).
+
+**Impact:** every Service snippet uses the port; every adapter snippet extends
+`BaseWriteRepository`/`BaseReadRepository` and uses the inherited helper. Also corrected
+`delete(Entity): bool` → `delete(int): void` to match the live contract. Reversible.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN — plan wording to fix.
+
+---
+
+## D-2026-11-15-14 — the plan's step ID says `core/06`; disk says `core/05`
+
+**Step:** `core/05-remaining-skills-cleanup`.
+**Type:** GAP (numbering).
+
+**Situation:** the plan's headings read `# STEP ID: core/06-remaining-skills-cleanup`, but no
+`core/05` report or PROJECT-LOG row exists — the previous executed step was `core/04`. Taking `06`
+would either skip a number or imply a `core/05` that was never run, breaking the PROJECT-LOG
+sequence a fresh session resumes from (09 A14, "the filesystem is the truth").
+
+**Options considered:** file as `core/06` to match the plan; file as `core/05` to match disk; ask.
+
+**Decision:** filed as **`core/05`**, with the plan's `06` reported as a typo. A9 settles it without a
+halt: the report layout is `<NN>-<step-slug>.md` and A11 requires "EXISTING FILES WIN / keep their
+numbering", so continuing the existing 01→04 sequence is the recorded convention, and `06` would
+leave a hole that reads as a lost step.
+
+**Basis:** 09 A11 (report layout and numbering), A14 (disk is the truth), A9 Tier 2 (a gap the rules
+settle).
+
+**Impact:** the plan file keeps its `06`; the report, PROJECT-LOG row and this decision use `05`. If
+the developer intended a real skipped step, the number is a one-line correction.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN — confirm the intended number.
+
+---
+
+## D-2026-11-15-15 — the acceptance grep cannot reach zero on a correct rewrite
+
+**Step:** `core/05-remaining-skills-cleanup`.
+**Type:** RULE CONFLICT (acceptance criterion vs. its own intent).
+
+**Situation:** acceptance criterion 1 requires `grep -r "Route::resource" .claude/skills/` to return
+**0 hits**. A skill that must stop an agent using `Route::resource()` has to name it: the checklist
+line reads "No `Route::resource()`, and no direct `register_rest_route()` call". Six such lines exist
+(one per skill, including the out-of-scope `update-action-builder`). Satisfying the criterion
+literally would mean deleting the prohibitions — leaving five skills that no longer *instruct* the
+wrong API but also no longer *warn* against it, which is weaker, not cleaner. Criterion 2
+(`02-framework-adapter-laravel.txt` → 0 hits) is met literally and unambiguously.
+
+**Options considered:** (a) delete the prohibition text to reach zero hits; (b) keep the prohibitions
+and satisfy the criterion by intent; (c) keep one prohibition in a shared location and reference it.
+
+**Decision:** (b). Verified mechanically rather than by eye: a script matched every `Route::resource`
+occurrence against a negation word on the same line — **0 genuine instructions remain**. The criterion
+is reported as met by intent, with the method of verification stated in the report so the claim is
+checkable.
+
+**Basis:** 09 A9 precedence 3 (the specific rule — §6 SCOPE and the anti-hallucination checklist
+convention that a prohibitive item names its subject — over a plan's acceptance wording); 09 A2.3
+(verify, don't assume) governs how the claim is evidenced.
+
+**Impact:** none on the codebase; the report states the reinterpretation explicitly as Deviation 2.
+
+**Proposed AGENTS.md change:** none — but a future acceptance criterion of this kind should read
+"zero hits that *instruct* X", not "zero hits for X".
+
+**Status:** OPEN.

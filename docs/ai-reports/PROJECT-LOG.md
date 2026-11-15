@@ -9,3 +9,4 @@ One line per executed step. Status is `DONE`, `DONE_WITH_NOTES`, `PARTIAL`, `BLO
 | `core/02` | Repository rules cleanup (residual `BaseRepository` references in rule files) | DONE_WITH_NOTES | 2 | `docs/ai-reports/02-repository-rules-cleanup.md` |
 | `core/03` | Skill files cleanup (`module-scaffolder`, `update-action-builder` to WordPress `$wpdb`) | DONE_WITH_NOTES | 2 | `docs/ai-reports/03-skill-files-cleanup.md` |
 | `core/04` | AGENTS.md and execution-rule upgrade (startup protocol, rule-to-skill sync, structured HALT, `.gitignore`) | DONE_WITH_NOTES | 3 | `docs/ai-reports/04-agents-and-rules-upgrade.md` |
+| `core/05` | Remaining skills cleanup (5 skills to WordPress `$wpdb`/CQRS; routing + repository vocabulary corrected) | DONE_WITH_NOTES | 4 | `docs/ai-reports/05-remaining-skills-cleanup.md` |
