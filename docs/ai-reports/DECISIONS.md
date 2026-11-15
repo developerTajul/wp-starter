@@ -703,3 +703,24 @@ output and its exit code so the reading is checkable. Reversible.
 the plan template, which has now produced this defect twice.
 
 **Status:** OPEN — second occurrence; worth correcting the template before the next plan.
+
+---
+
+## D-2026-11-15-20 — persona mandates are bounded by project rules and hard stops
+
+**Step:** `core/08-specialized-agent-personas`.
+**Type:** RULE CONFLICT (plan instructions vs. binding architecture and hard-stop rules).
+
+**Situation:** the plan says Domain changes may be handled by "Command Handlers", grants the Security Auditor "absolute veto power" over other concerns, and describes exception wrapping generically. This project defines Command/Query Services (AGENTS.md §8), makes security vetoes subordinate to hard stops (AGENTS.md §6 and rule 09 A10), and names the `$wpdb` duplicate translator specifically (rule 02 §7). Literal persona text could therefore teach a nonexistent service shape, authorize bypassing a hard stop, or conflict with the adapter's real exception boundary.
+
+**Options considered:** (a) copy the brief literally; (b) implement persona guidance constrained by the existing project rules; (c) omit persona-specific conflict and veto guidance.
+
+**Decision:** (b). Domain guidance references Entity behavior and the existing Command/Query Service pattern, not Command Handlers. The Security Auditor may veto only a concrete, evidence-backed vulnerability; its veto blocks unsafe completion but cannot override scope, forbidden-action, or other A10 hard stops. DB guidance uses the established `$wpdb` preparation, transaction, and adapter exception-translation rules. The plan's requested security/correctness/purity/performance ordering and core principle are retained.
+
+**Basis:** AGENTS.md §§6, 8, 10–11; rules 02 §7, 05 R1/R4, and 09 A10; A9 precedence 2 over the plan's unqualified wording.
+
+**Impact:** `.claude/rules/12-persona-domain-specialist.md`, `.claude/rules/13-persona-db-optimizer.md`, `.claude/rules/14-persona-security-auditor.md`, `AGENTS.md`, and this report/log. Reversible documentation changes; plan remains read-only.
+
+**Proposed AGENTS.md change:** none — A17 states the project-bounded handover, conflict, and veto protocol.
+
+**Status:** OPEN — developer review of the A17 wording is welcome.
