@@ -6,19 +6,18 @@ namespace Core\Shared\Infrastructure\Repositories;
 
 use RuntimeException;
 use Throwable;
-use wpdb;
 
 /**
  * Shared write helpers for module repositories that talk to `$wpdb`.
  *
- * Infrastructure only; entities are mapped by each module's own mapper.
+ * Extends {@see AbstractWpRepository} for the handle and identifier quoting.
+ * A module's write adapter extends this; its read adapter extends
+ * {@see BaseReadRepository} instead, so no read path inherits `insert()`,
+ * `write()` or `deleteRecord()`.
  *
- * The handle is optional and resolved lazily, because a repository is built by
- * its provider during `register()` — before WordPress has loaded the global — and
- * a constructor that demanded one would make every repository unbuildable at that
- * point. See {@see db()}.
+ * Infrastructure only; entities are mapped by each module's own mapper.
  */
-abstract class BaseRepository
+abstract class BaseWriteRepository extends AbstractWpRepository
 {
     /**
      * SQLSTATE MySQL reports for an integrity violation.
@@ -27,15 +26,6 @@ abstract class BaseRepository
      * would mean parsing MySQL's message text, which is localised.
      */
     private const SQLSTATE_INTEGRITY_VIOLATION = '23000';
-
-    /**
-     * @param wpdb|null $wpdb Defaults to the `$wpdb` global, resolved lazily; see
-     *                        {@see db()}. Optional so the container can build a
-     *                        repository during `register()`.
-     */
-    public function __construct(
-        protected ?wpdb $wpdb = null,
-    ) {}
 
     /**
      * Runs a write and translates its failures.
@@ -199,6 +189,87 @@ abstract class BaseRepository
     }
 
     /**
+     * Deletes one row.
+     *
+     * Reports how many rows the statement removed rather than asserting one, so
+     * the caller decides whether a zero-row delete is a not-found outcome, a
+     * no-op, or a failure — the module contract differs between them.
+     *
+     * @param int $id
+     * @param string $table The table name, without the WordPress prefix.
+     * @param string $action Phrased for the failure message.
+     *
+     * @return bool True when at least one row was removed.
+     *
+     * @throws RuntimeException When the delete fails.
+     */
+    protected function deleteRecord(int $id, string $table, string $action = 'delete'): bool
+    {
+        return $this->executeQuery($action, function () use ($id, $table): bool {
+            $db = $this->db();
+
+            $affected = $db->query($db->prepare(
+                sprintf(
+                    'DELETE FROM `%s` WHERE `id` = %%d',
+                    $this->escapeIdentifier($this->tableName($table))
+                ),
+                $id
+            ));
+
+            // A `false` here is a failed statement, not a zero-row delete: the
+            // driver returns the affected-row count, so "nothing matched" is 0.
+            if ($affected === false) {
+                throw new RuntimeException($this->lastErrorOrFallback());
+            }
+
+            return (int) $affected > 0;
+        });
+    }
+
+    /**
+     * Reads one row while holding a lock on it.
+     *
+     * `FOR UPDATE` needs a transaction to mean anything. Read outside one, MySQL
+     * releases the lock as soon as the statement's implicit transaction ends, and
+     * the call becomes an ordinary read that merely looks safe. The caller takes
+     * this inside the transaction that is about to write.
+     *
+     * Returns the raw row rather than an entity, because this base knows no
+     * mapper; the module's write adapter converts through its own EntityMapper.
+     *
+     * @param int $id
+     * @param string $table The table name, without the WordPress prefix.
+     *
+     * @return array<string, mixed>|null Null when no row carries the id.
+     *
+     * @throws RuntimeException When the read fails.
+     */
+    protected function findRecordForUpdate(int $id, string $table, string $action = 'lock'): ?array
+    {
+        return $this->executeQuery($action, function () use ($id, $table): ?array {
+            $db = $this->db();
+
+            $row = $db->get_row($db->prepare(
+                sprintf(
+                    'SELECT * FROM `%s` WHERE `id` = %%d LIMIT 1 FOR UPDATE',
+                    $this->escapeIdentifier($this->tableName($table))
+                ),
+                $id
+            ), ARRAY_A);
+
+            // `get_row()` returns null for "no such row" and for a failed
+            // statement alike, so the failure is read from `last_error` rather
+            // than inferred from the null — otherwise an unreachable database
+            // would be served to the Service as "this row does not exist".
+            if ($row === null && $db->last_error !== '') {
+                throw new RuntimeException($this->lastErrorOrFallback());
+            }
+
+            return is_array($row) ? $row : null;
+        });
+    }
+
+    /**
      * Whether a row with the given id exists.
      *
      * @param int $id
@@ -245,18 +316,6 @@ abstract class BaseRepository
     }
 
     /**
-     * The fully-qualified table name.
-     *
-     * @param string $table The table name, without the WordPress prefix.
-     *
-     * @return string
-     */
-    protected function tableName(string $table): string
-    {
-        return $this->db()->prefix . $table;
-    }
-
-    /**
      * `$wpdb` format specifiers matching a column map, in the same order.
      *
      * Built from the values rather than declared alongside the columns, because
@@ -280,18 +339,6 @@ abstract class BaseRepository
             },
             array_values($columns)
         );
-    }
-
-    /**
-     * Wrap a table name in backticks, escaping any backtick inside it.
-     *
-     * @param string $identifier
-     *
-     * @return string
-     */
-    protected function escapeIdentifier(string $identifier): string
-    {
-        return str_replace('`', '``', $identifier);
     }
 
     /**
@@ -418,34 +465,5 @@ abstract class BaseRepository
     private function lastError(): string
     {
         return isset($this->wpdb) && is_string($this->wpdb->last_error) ? $this->wpdb->last_error : '';
-    }
-
-    /**
-     * The `$wpdb` handle, resolved on first use.
-     *
-     * Lazy rather than constructor-injected, because WordPress owns this object: a
-     * constructor type-hint on `wpdb` would resolve through the container's
-     * auto-wiring to a freshly constructed, unconnected instance rather than the
-     * site's global one. Resolving here also means a repository built during
-     * `register()` is safe, which is when every provider builds one.
-     *
-     * @return wpdb
-     *
-     * @throws RuntimeException When there is no handle to resolve.
-     */
-    protected function db(): wpdb
-    {
-        if (isset($this->wpdb) && $this->wpdb instanceof wpdb) {
-            return $this->wpdb;
-        }
-
-        if (! isset($GLOBALS['wpdb']) || ! $GLOBALS['wpdb'] instanceof wpdb) {
-            throw new RuntimeException(
-                'No $wpdb instance is available. A repository cannot run outside WordPress, and it '
-                . 'cannot run during a hook that fires before the database is loaded.'
-            );
-        }
-
-        return $this->wpdb = $GLOBALS['wpdb'];
     }
 }

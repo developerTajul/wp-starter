@@ -12,7 +12,7 @@ use Core\Pipeline\Domain\Exceptions\PipelineDuplicateException;
 use Core\Pipeline\Domain\ValueObjects\PipelineStage;
 use Core\Pipeline\Infrastructure\DataObjects\StoredPipelineData;
 use Core\Pipeline\Infrastructure\Mappers\PipelineEntityMapper;
-use Core\Shared\Infrastructure\Repositories\BaseRepository;
+use Core\Shared\Infrastructure\Repositories\BaseWriteRepository;
 use Illuminate\Database\QueryException;
 use RuntimeException;
 
@@ -22,7 +22,7 @@ use RuntimeException;
  *
  * @implements PipelineRepositoryContract
  */
-final class PipelineWriteRepository extends BaseRepository implements PipelineRepositoryContract
+final class PipelineWriteRepository extends BaseWriteRepository implements PipelineRepositoryContract
 {
     /** SQLSTATE for an integrity constraint violation, a unique index rejecting the row. */
     private const SQLSTATE_INTEGRITY_VIOLATION = '23000';

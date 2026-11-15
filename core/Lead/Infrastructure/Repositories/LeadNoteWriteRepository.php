@@ -13,16 +13,16 @@ use wpdb;
 /**
  * `$wpdb`-backed writes for lead notes.
  *
- * Deliberately not Eloquent: this is a WordPress plugin, so `BaseRepository` and
- * the Eloquent classes it needs ship in a Laravel `vendor/` that is not present.
- * The class would be unreachable at best and a fatal `Error` at worst, in a file
+ * Deliberately not Eloquent: this is a WordPress plugin, so the Eloquent classes
+ * a Laravel repository would need ship in a `vendor/` that is not present. The
+ * class would be unreachable at best and a fatal `Error` at worst, in a file
  * Composer's PSR-4 map still compiles. Its sibling {@see LeadWriteRepository}
  * answers the same contract over `$wpdb`.
  *
- * The `$wpdb` resolution, identifier escaping and failure reporting shared with
- * {@see LeadWriteRepository} are not extracted into a base class: it would be a
- * shared ancestor the read repository inherits without needing it, which is the
- * widening that made `BaseRepository` unusable here.
+ * Kept standalone rather than folded into {@see BaseWriteRepository}: its
+ * `$wpdb` resolution and failure reporting predate the split, and the contract's
+ * write surface differs enough that sharing the helpers would mean re-verifying
+ * every path for no behaviour change. Migrating it is a separate task.
  *
  * @implements LeadNoteRepositoryContract
  */

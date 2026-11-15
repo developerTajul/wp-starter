@@ -10,7 +10,7 @@ use Core\Contact\Domain\Entities\ContactEntity;
 use Core\Contact\Domain\Exceptions\ContactDuplicateException;
 use Core\Contact\Domain\ValueObjects\CompanyLink;
 use Core\Contact\Infrastructure\Mappers\ContactEntityMapper;
-use Core\Shared\Infrastructure\Repositories\BaseRepository;
+use Core\Shared\Infrastructure\Repositories\BaseWriteRepository;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -20,7 +20,7 @@ use RuntimeException;
  *
  * @implements ContactRepositoryContract
  */
-final class ContactWriteRepository extends BaseRepository implements ContactRepositoryContract
+final class ContactWriteRepository extends BaseWriteRepository implements ContactRepositoryContract
 {
     /** SQLSTATE for an integrity constraint violation, the unique email index rejecting a duplicate. */
     private const SQLSTATE_INTEGRITY_VIOLATION = '23000';

@@ -9,7 +9,7 @@ use Core\Deal\Domain\Contracts\DealRepositoryContract;
 use Core\Deal\Domain\Entities\DealEntity;
 use Core\Deal\Domain\Exceptions\DealDuplicateException;
 use Core\Deal\Infrastructure\Mappers\DealEntityMapper;
-use Core\Shared\Infrastructure\Repositories\BaseRepository;
+use Core\Shared\Infrastructure\Repositories\BaseWriteRepository;
 use Illuminate\Database\QueryException;
 use RuntimeException;
 
@@ -19,7 +19,7 @@ use RuntimeException;
  *
  * @implements \Core\Deal\Domain\Contracts\DealRepositoryContract
  */
-final class DealWriteRepository extends BaseRepository implements DealRepositoryContract
+final class DealWriteRepository extends BaseWriteRepository implements DealRepositoryContract
 {
     /**
      * SQLSTATE for an integrity constraint violation - a unique index rejecting

@@ -8,7 +8,7 @@ use App\Models\Activity;
 use Core\Activity\Domain\Contracts\ActivityRepositoryContract;
 use Core\Activity\Domain\Entities\ActivityEntity;
 use Core\Activity\Infrastructure\Mappers\ActivityEntityMapper;
-use Core\Shared\Infrastructure\Repositories\BaseRepository;
+use Core\Shared\Infrastructure\Repositories\BaseWriteRepository;
 use RuntimeException;
 
 /**
@@ -17,7 +17,7 @@ use RuntimeException;
  *
  * @implements \Core\Activity\Domain\Contracts\ActivityRepositoryContract
  */
-final class ActivityWriteRepository extends BaseRepository implements ActivityRepositoryContract
+final class ActivityWriteRepository extends BaseWriteRepository implements ActivityRepositoryContract
 {
     /**
      * Rows read under a lock, keyed by activity ID, so the matching save()

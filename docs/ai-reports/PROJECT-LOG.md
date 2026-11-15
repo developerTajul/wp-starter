@@ -1,0 +1,11 @@
+# Project log
+
+One line per executed step. Status is `DONE`, `DONE_WITH_NOTES`, `PARTIAL`, `BLOCKED` or
+`FAILED`. Decision counts are the D-IDs recorded for that step.
+
+| Step | Title | Status | Decisions | Report |
+| --- | --- | --- | --- | --- |
+| `core/01` | Repository split refactor (`AbstractWpRepository` / `BaseWriteRepository` / `BaseReadRepository`) | DONE_WITH_NOTES | 4 | `docs/ai-reports/01-repository-split-refactor.md` |
+| `core/02` | Repository rules cleanup (residual `BaseRepository` references in rule files) | DONE_WITH_NOTES | 2 | `docs/ai-reports/02-repository-rules-cleanup.md` |
+| `core/03` | Skill files cleanup (`module-scaffolder`, `update-action-builder` to WordPress `$wpdb`) | DONE_WITH_NOTES | 2 | `docs/ai-reports/03-skill-files-cleanup.md` |
+| `core/04` | AGENTS.md and execution-rule upgrade (startup protocol, rule-to-skill sync, structured HALT, `.gitignore`) | DONE_WITH_NOTES | 3 | `docs/ai-reports/04-agents-and-rules-upgrade.md` |

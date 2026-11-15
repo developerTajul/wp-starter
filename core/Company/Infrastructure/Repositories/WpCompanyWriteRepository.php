@@ -9,7 +9,7 @@ use Core\Company\Domain\Entities\CompanyEntity;
 use Core\Company\Domain\Exceptions\CompanyDuplicateException;
 use Core\Company\Domain\Exceptions\CompanyNotFoundException;
 use Core\Company\Infrastructure\Mappers\CompanyEntityMapper;
-use Core\Shared\Infrastructure\Repositories\BaseRepository;
+use Core\Shared\Infrastructure\Repositories\BaseWriteRepository;
 use RuntimeException;
 use Throwable;
 use wpdb;
@@ -19,7 +19,7 @@ use wpdb;
  *
  * @implements CompanyRepositoryContract
  */
-final class WpCompanyWriteRepository extends BaseRepository implements CompanyRepositoryContract
+final class WpCompanyWriteRepository extends BaseWriteRepository implements CompanyRepositoryContract
 {
     /** The table's name without the WordPress prefix. */
     private const TABLE_SUFFIX = 'companies';
@@ -36,7 +36,7 @@ final class WpCompanyWriteRepository extends BaseRepository implements CompanyRe
     /**
      * @param CompanyEntityMapper $mapper
      * @param wpdb|null $wpdb Defaults to the `$wpdb` global, resolved lazily; see
-     *                        {@see BaseRepository::db()}.
+     *                        {@see AbstractWpRepository::db()}.
      */
     public function __construct(
         private readonly CompanyEntityMapper $mapper,
@@ -128,31 +128,13 @@ final class WpCompanyWriteRepository extends BaseRepository implements CompanyRe
      */
     public function findByIdForUpdate(int $companyId): ?CompanyEntity
     {
-        $db = $this->db();
-
-        $sql = $db->prepare(
-            sprintf(
-                'SELECT * FROM `%s` WHERE `id` = %%d LIMIT 1 FOR UPDATE',
-                $this->escapeIdentifier($this->tableName(self::TABLE_SUFFIX))
-            ),
-            $companyId
+        $row = $this->findRecordForUpdate(
+            $companyId,
+            self::TABLE_SUFFIX,
+            sprintf('lock company %d for update', $companyId)
         );
 
-        $row = $db->get_row($sql, self::OUTPUT_ASSOC);
-
-        // `get_row()` returns null for "no such row" and for a failed statement
-        // alike, so the failure is read from `last_error` rather than inferred
-        // from the null — otherwise an unreachable database would be served to
-        // the Service as "this company does not exist".
-        if ($row === null && $db->last_error !== '') {
-            throw new RuntimeException(sprintf(
-                'Failed to lock company %d for update: %s',
-                $companyId,
-                $db->last_error
-            ));
-        }
-
-        return is_array($row) ? $this->mapper->toEntity($row) : null;
+        return $row !== null ? $this->mapper->toEntity($row) : null;
     }
 
     /**
@@ -171,32 +153,13 @@ final class WpCompanyWriteRepository extends BaseRepository implements CompanyRe
      */
     public function delete(int $companyId): void
     {
-        $deleted = $this->executeQuery(
-            sprintf('delete company %d', $companyId),
-            function () use ($companyId): int {
-                $db = $this->db();
-
-                $affected = $db->query($db->prepare(
-                    sprintf(
-                        'DELETE FROM `%s` WHERE `id` = %%d',
-                        $this->escapeIdentifier($this->tableName(self::TABLE_SUFFIX))
-                    ),
-                    $companyId
-                ));
-
-                // The message is the driver's alone: `executeQuery()` adds the
-                // action that names the operation.
-                if ($affected === false) {
-                    throw new RuntimeException(
-                        $db->last_error !== '' ? $db->last_error : 'the database reported no error message'
-                    );
-                }
-
-                return (int) $affected;
-            }
+        $deleted = $this->deleteRecord(
+            $companyId,
+            self::TABLE_SUFFIX,
+            sprintf('delete company %d', $companyId)
         );
 
-        if ($deleted < 1) {
+        if (! $deleted) {
             throw new CompanyNotFoundException($companyId);
         }
     }

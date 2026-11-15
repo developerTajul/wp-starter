@@ -7,7 +7,6 @@
 # separately and never lives inside vendor.
 /vendor
 node_modules/
-/docs
 /tests
 
 # composer.lock IS committed on purpose: reproducible dependency
@@ -31,7 +30,17 @@ node_modules/
 /.audit/
 # IDE & Tooling folders
 .audit/
-.claude/
+
+# .claude/ IS COMMITTED ON PURPOSE — never re-add a `.claude/` line here.
+# Goodbye to the structural rule ONE DIRECTORY UP: the line below ignores
+# `.claude/` at every depth (skills are nested two levels down). The rule is
+# `.claude/*` plus `!.claude/rules/` and `!.claude/skills/` instead: it drops
+# local settings/cache, and it cannot be undone later by a negation — git never
+# re-includes a file inside an excluded DIRECTORY. Deeper junk needs its own
+# `.claude/.gitignore`, which is read wherever the tree is cloned.
+.claude/*
+!.claude/rules/
+!.claude/skills/
 
 # PHP CS Fixer / PHPStan / Psalm / Rector
 .php-cs-fixer.cache

@@ -1,0 +1,431 @@
+# Decisions
+
+Decisions taken while executing a plan that AGENTS.md and the rule files did not
+cover. Each records what was decided, why, and the proposed AGENTS.md change.
+
+---
+
+## D-2026-11-14-01 — `companies.name` is unique (business rule, new)
+
+**Decided:** `companies.name` carries a UNIQUE index. Two companies may not share
+a name. Landed as `database/migrations/2026_10_31_222317_make_companies_name_unique.php`.
+
+**Why:** `CompanyDuplicateException` and the write repository's duplicate
+translation already existed, but `companies.name` was declared `->index()` when
+the table was created, so nothing enforced uniqueness — the conflict path was
+detection with no constraint behind it. The developer confirmed the constraint
+should be live.
+
+**Consequences the developer accepted:**
+
+- Applying it **refuses an install that already holds duplicate names.** The
+  statement fails; duplicates are not removed, because deleting customer rows is
+  not a migration's decision to make.
+- The comparison follows the column's collation (`utf8mb4_unicode_ci`), so `Acme`
+  and `acme` collide. This matches P5 (natural keys, case-insensitive).
+- A submission that previously succeeded can now be rejected.
+
+**Not covered by any existing rule.** Rules 05/06 govern ports and entities; P5
+covers matching seeded rows by natural key, not *declaring* one. A uniqueness rule
+enforced by a database index belongs in the schema, and this is the first such
+rule in this project that is not a technical constraint (foreign keys, join
+tables).
+
+**Proposed AGENTS.md change:** add to PROJECT CONVENTIONS, after P5:
+
+> **P17 NATURAL-KEY UNIQUENESS IS A SCHEMA CONSTRAINT:** a business rule stating
+> that a value identifies one row (a company name, an account email) is enforced
+> by a UNIQUE index, not only by an application check. The adapter translates the
+> rejection into the module's conflict exception; the Service catches that and
+> returns a failure Result. A rule enforced only in application code races between
+> two concurrent writers.
+
+---
+
+## D-2026-11-14-02 — the `$wpdb` duplicate check matches message text
+
+**Decided:** `BaseRepository::throwIfDuplicate()` recognises a rejected unique key
+by testing `$wpdb->last_error` for the SQLSTATE `23000` or MySQL's
+`Duplicate entry` phrase, rather than by an error number.
+
+**Why:** `$wpdb` exposes no error code. WordPress reads `mysqli_errno()` into a
+local variable for its own reconnect logic (`wp-includes/class-wpdb.php:2270-2273`)
+and never stores it on the object. Verified in the WordPress source rather than
+assumed. `last_error` is the only channel available.
+
+**Trade-off accepted:** the Fluent builder's path (`WpFluentQueryBuilder`) uses
+error **1062**, which is exact; this path matches text, which is localised and
+reworded between MySQL versions. The check is confined to one method so the
+weakness has one home.
+
+**Proposed AGENTS.md change:** note under D7 that `$wpdb` repositories detect
+duplicates from `last_error`, since no error code is exposed, and that this is the
+one sanctioned exception to "never match on driver message text".
+
+---
+
+## D-2026-11-14-03 — a shared `BaseRepository` may not demand a connection
+
+**Decided:** `BaseRepository::__construct()` takes `?wpdb $wpdb = null` and
+resolves the global lazily, rather than requiring a handle.
+
+**Why:** the container builds every repository during a provider's `register()`,
+which runs before WordPress has loaded `$wpdb`. A required handle would make every
+repository unbuildable at that point. This follows the pattern
+`LeadWriteRepository` and `LeadNoteWriteRepository` already establish.
+
+**Proposed AGENTS.md change:** none. This is an application of the existing
+"Reading `framework/` … is always allowed" plus the DI mandate; it is recorded here
+only because it is the reason the shared base changed shape.
+
+---
+
+## D-2026-11-14-04 — five `BaseRepository` subclasses are knowingly left broken
+
+**Decided:** `ActivityWriteRepository`, `AuthWriteRepository`,
+`ContactWriteRepository`, `DealWriteRepository` and `PipelineWriteRepository` were
+not updated for the new base constructor, so they cannot be constructed.
+
+**Why:** the plan names three Company files and no others, and AGENTS.md's STRICT
+SCOPE ADHERENCE forbids refactoring code the prompt did not name. All five were
+**already** dead: they extend `BaseRepository` with `parent::__construct($model)`
+against Eloquent models, `app/Models/` does not exist, and two import
+`Illuminate\Database\QueryException` / `Illuminate\Support\Facades\DB`.
+
+**Consequence:** this is a real, separate JOB C task, not a completed refactoring.
+It is recorded here so it is not mistaken for done.
+
+**Proposed AGENTS.md change:** none. This is a scope decision, not an architectural
+one.
+
+---
+
+## D-2026-11-15-01 — the five dead adapters are re-pointed but not repaired
+
+**Step:** `core/01-repository-split-refactor`.
+**Type:** RULE CONFLICT (brief vs. A10/H2).
+
+**Situation:** the brief instructs "fix the 5 dead adapters" by removing the Eloquent model
+from their constructors and aligning them with the `$wpdb` pattern. They are not
+constructor-broken. Their bodies are Eloquent calls — `fill()`, `save()`, `toArray()`,
+`refresh()`, `getAttributes()`, `DB::transaction()`, pivot `syncWithoutDetaching()` — and
+both `app/Models/` and `vendor/illuminate/` do not exist in this plugin. Removing the
+constructor argument leaves five classes that still reference five unresolvable model
+classes and an uninstalled package. `ContactWriteRepository` alone has 17 Eloquent call
+sites, plus pivot read/write and transaction semantics to rebuild by hand.
+
+**Options considered:** (a) rewrite all five as `$wpdb` adapters; (b) re-point the
+inheritance only and leave the bodies dead; (c) delete them as unreferenced dead code;
+(d) leave them entirely untouched.
+
+**Decision:** (b), after the developer chose "skip them, ship the rest" when the conflict
+was raised. Their `extends` and `use` name `BaseWriteRepository` so the rename leaves no
+dangling reference — without that, deleting `BaseRepository` would have moved their failure
+from first-construct to class-load, widening it. Bodies unchanged.
+
+**Basis:** A9 precedence 1 (the developer's explicit instruction in the current brief, within
+scope) over A10-H2; §6 SCOPE forbids inventing five query implementations the brief never
+described.
+
+**Impact:** five files, two lines each; fully reversible. No runtime change — nothing binds
+any of the five.
+
+**Proposed AGENTS.md change:** none. This is a scope decision, not an architectural one.
+
+**Status:** OPEN — the real repair is a separate JOB C task, one module at a time.
+
+---
+
+## D-2026-11-15-02 — `AbstractWpRepository` replaces `BaseRepository` as the D4 base
+
+**Step:** `core/01-repository-split-refactor`.
+**Type:** RULE CONFLICT (§4 D4 vs. the brief).
+
+**Situation:** §4 D4 read "the abstract base stays `BaseRepository`". The brief renames that
+class and installs `AbstractWpRepository` as the root of a three-class hierarchy.
+
+**Options considered:** keep D4 and decline the rename; or follow the brief and rewrite D4.
+
+**Decision:** followed the brief. D4 rewritten to name `AbstractWpRepository` as the root,
+extended by `BaseWriteRepository` and `BaseReadRepository`.
+
+**Basis:** A9 precedence 1 — the brief names this change explicitly. A16's "no rule file,
+AGENTS.md, skill or plan edited" is overridden by the brief authorising exactly these files.
+
+**Impact:** `AGENTS.md` §4, §9, §14 and `03`/`04`/`06`; reversible.
+
+**Proposed AGENTS.md change:** none beyond the edit itself; the developer should confirm the
+new D4 wording.
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-15-03 — `$table` is a per-call argument, not a constructor property
+
+**Step:** `core/01-repository-split-refactor`.
+**Type:** GAP.
+
+**Situation:** the brief's new method signatures take `string $table` per call. The old `03`
+rule described a base whose constructor took `$table` once and held it as
+`protected readonly string $table` — an API the real `BaseRepository` never had.
+
+**Decision:** kept the brief's per-call shape, which is what the live code already did
+(`$this->insert($values, self::TABLE_SUFFIX, $action)`), and rewrote the `03` BASE REPOSITORIES
+section to describe the three classes as they actually are, including the ctor taking only
+`?wpdb $wpdb = null`.
+
+**Basis:** A9 precedence 5 (existing codebase convention, verified by reading) plus the brief.
+
+**Impact:** `03` only. Reversible.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-15-04 — four rule files still name the deleted `BaseRepository`
+
+**Step:** `core/01-repository-split-refactor`.
+**Type:** RULE ERROR.
+
+**Situation:** `02-framework-adapter-wordpress.txt` (lines 27, 41, 63, 65, 77),
+`05-rich-domain-and-services.txt` (lines 136, 139), `09-autonomous_execution.txt` (C13) and
+`11-fluent-database.txt` (lines 2, 8, 12) still reference `BaseRepository`, which this step
+deleted.
+
+**Options considered:** edit them now; or record and defer.
+
+**Decision:** **not edited.** The brief named exactly four files (`AGENTS.md`, `03`, `04`,
+`06`); A2.5 forbids editing rule files the brief did not name. Recorded here so the next
+brief fixes them.
+
+**Basis:** A2.5 and §6 SCOPE.
+
+**Impact:** those four rule files now contain a dangling class name. This is the **one known
+inconsistency left by the step**, and the reason its status is DONE_WITH_NOTES.
+
+**Proposed AGENTS.md change:** none — the fix belongs in a follow-up brief that names those
+four files.
+
+**Status:** OPEN — needs a follow-up step.
+
+---
+
+## D-2026-11-15-05 — the cleanup brief's file names are paraphrases
+
+**Step:** `core/02-repository-rules-cleanup`.
+**Type:** AMBIGUOUS BRIEF.
+
+**Situation:** the brief names `02-framework-adapter-wp.txt`, `05-error-handling.txt` and
+`11-test-strategy.txt`. None of those files exists. The real files are
+`02-framework-adapter-wordpress.txt`, `05-rich-domain-and-services.txt` and
+`11-fluent-database.txt`.
+
+**Options considered:** halt for confirmation; or resolve from the hit counts.
+
+**Decision:** resolved without halting. Each of the brief's estimates (5, 2, 3) matched exactly
+one real file's `BaseRepository` count, and `09-autonomous_execution.txt` with "specifically
+C13" named its target precisely.
+
+**Basis:** 09 A2.2 (a minor ambiguity never halts; take the safest standard path and record it)
+and A3 (merely unclear = AMBIGUOUS BRIEF, not H7).
+
+**Impact:** none on the result; the correct four files were edited.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-15-06 — six `BaseRepository` references remain in two skills
+
+**Step:** `core/02-repository-rules-cleanup`.
+**Type:** RULE ERROR.
+
+**Situation:** the acceptance sweep for step 02 found `BaseRepository` in
+`.claude/skills/module-scaffolder/SKILL.md` (lines 40, 87) and
+`.claude/skills/update-action-builder/SKILL.md` (lines 70, 114, 139, 267). Line 87 instructs
+scaffolding "a `final class` extending `BaseRepository`" — a class deleted in step 01. Line 114
+tells the agent to verify `findRecordForUpdate()` exists in `BaseRepository` and to stop if it
+does not.
+
+**Options considered:** edit them now; or record and defer.
+
+**Decision:** **not edited.** The brief names four rule files and describes a "documentation and
+rule consistency pass" over those files; 09 A2.5 forbids editing skills the brief did not name.
+
+**Basis:** 09 A2.5 and §6 SCOPE.
+
+**Impact:** a scaffolding skill would today instruct an agent to extend a deleted class. Both
+skills are also Laravel-flavoured and independently stale: `module-scaffolder` line 38 cites
+`.claude/rules/02-framework-adapter-laravel.txt`, which does not exist in this repo, and
+`update-action-builder` line 70 describes "raw Eloquent: `lockForUpdate()`, `fill()`,
+`isDirty()`, `save()`". Repairing them is a review of both skills against the WordPress rule
+set, not a rename.
+
+**Proposed AGENTS.md change:** none — the fix belongs in a follow-up brief naming the skills.
+
+**Status:** OPEN — needs a follow-up step.
+
+---
+
+## D-2026-11-15-07 — the mandated `system:skill-updater` tool does not exist
+
+**Step:** `core/03-skill-files-cleanup`.
+**Type:** RULE CONFLICT (brief vs. environment).
+
+**Situation:** the plan requires `system:skill-updater` and forbids manual edits, making it the
+first acceptance criterion. Four checks were all negative: no `*skill-updater*` on disk; not in
+`.claude/skills/`; `~/.claude/skills/` does not exist; and the only `skill-updater` string in
+`.claude/` or `~/.claude/` is this session's own transcript, i.e. the plan being read back.
+
+**Options considered:** halt under H5; or ask the developer to authorise direct edits.
+
+**Decision:** raised it with the developer, who chose "manual edit + fix all staleness",
+widening scope from the plan's `BaseRepository`-only replacements to a full staleness review of
+the two named skills.
+
+**Basis:** 09 A9 precedence 1 (the developer's explicit instruction in the current brief,
+within scope) over the brief's tool mandate.
+
+**Impact:** both skills edited directly with `Edit`. Acceptance criterion 1 is reinterpreted as
+"edited directly, no skill-updater available".
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-15-08 — five further skills carry the same two defects
+
+**Step:** `core/03-skill-files-cleanup`.
+**Type:** RULE ERROR.
+
+**Situation:** the acceptance sweep found `delete-action-builder`, `edit-form-builder`,
+`form-builder`, `index-action` and `store-action-builder` each citing
+`02-framework-adapter-laravel.txt` (does not exist) and `09-autonomous-execution.txt` (wrong
+separator; the real file uses an underscore), and each mandating `Route::resource()` —
+three occurrences per skill — which WordPress does not have.
+
+**Options considered:** fix them now; or record and defer.
+
+**Decision:** **not edited.** The plan names two skills, and the developer's widening applied to
+those two. Editing five more unprompted is the scope expansion §6 SCOPE and 09 A2.5 forbid.
+
+**Basis:** §6 SCOPE and 09 A2.5.
+
+**Impact:** five skills still instruct agents to use routing and rule files that do not exist in
+this project. Each needs the same treatment this step gave the two named ones — a rewrite
+against the real code, not a search-and-replace.
+
+**Proposed AGENTS.md change:** none — the fix belongs in a follow-up brief naming the skills.
+
+**Status:** OPEN — needs a follow-up step.
+
+---
+
+## D-2026-11-15-09 — the acceptance command cannot pass, and the HALT template is coupled to section numbers
+
+**Step:** `core/04-agents-and-rules-upgrade`.
+**Type:** RULE CONFLICT (brief says two things that cannot both be true).
+
+**Situation:** the plan's acceptance requires `git check-ignore .claude/rules .claude/skills`
+to "return no matches", and the same instruction requires that local cache/temp files inside
+`.claude/` be ignored. Both cannot hold. A negation rule is the only way to keep `.claude/*`
+ignored while exposing the two subdirectories, and `git check-ignore` **prints the deciding
+pattern even when it is a negation** (`!.claude/rules/`, exit 0). So any correct solution
+produces stdout naming the rules the plan wants silent — the criterion is unsatisfiable as
+written, and a literal reading would push the next agent toward `.claude/rules/`-only patterns
+that anchor wrongly against nested skill paths.
+
+A second, smaller instance of the same coupling surfaced in the plan's HALT template: it tells
+the agent to "Quote the exact section in `AGENTS.md`". The new Startup Protocol is placed
+*above* §1, but the heading was deliberately **not** renamed to `§0` — `CLAUDE.md` and the rule
+files cite sections by number (`§2`, `§6`), so a renumber would create a second, less visible
+staleness the very rule being added exists to prevent.
+
+**Options considered:** (a) drop `.claude/*` and expose the whole directory, so `check-ignore`
+is silent — but then local settings and cache become committable, against the plan's own
+sentence; (b) keep `.claude/*` + negations and read the criterion by exit code; (c) ignore
+`.claude/` and un-ignore both subdirectories individually, which hits the "cannot re-include
+inside an excluded directory" rule and leaves rules/skills untracked again — the exact bug.
+
+**Decision:** (b). Verified by exit code and behaviour: `git check-ignore -q` returns 1 for all
+three paths, and 18 `.claude/` files plus 11 `docs/` files are addable. The Git Tracking Guard
+was written against that meaning rather than against empty output.
+
+**Basis:** 09 A9 precedence 3 (specific rule files over a plan's acceptance wording; here the
+plan's own two requirements conflict, so the one that preserves the stated intent — tracked
+rules/skills, ignored local junk — wins) with the RULE CONFLICT recorded.
+
+**Impact:** `.gitignore` carries a clarifying comment so the next agent does not "fix" the
+negations back into the untracked state. The report states the deviation. Fully reversible.
+
+**Proposed AGENTS.md change:** none needed — this is a plan-wording defect. The §0 guard already
+states the check as "MUST return no output **for them**", which is the exit-code meaning.
+
+**Status:** OPEN — worth correcting in the plan template the next time one is written.
+
+---
+
+## D-2026-11-15-10 — 30 stale-skill hits reported, not fixed
+
+**Step:** `core/04-agents-and-rules-upgrade`.
+**Type:** GAP (scope boundary).
+
+**Situation:** the A5b sweep this step added was run against this step's own edits and returned
+30 hits across five skills: `delete-action-builder` (6), `edit-form-builder` (5), `form-builder`
+(5), `index-action` (5), `store-action-builder` (7), plus 2 residual hits in
+`update-action-builder`. They are the same defect `core/03` recorded as D-2026-11-15-08 — rule
+files that do not exist, `Route::resource()` which WordPress has no equivalent of, and `DB::`
+facade references — now itemised with line numbers.
+
+**Options considered:** fix all 30 now, using the new A5b rule as authority; or report them.
+
+**Decision:** **reported, not edited.** A5b authorises fixing hits *inside a step's write scope*;
+this step's scope is `.gitignore`, `AGENTS.md` and rule `09`. The five skills are outside it,
+and `core/03` already established — with the developer's explicit agreement — that they need a
+brief naming them, not an unprompted edit.
+
+**Basis:** §6 SCOPE; 09 A2.5 and A5b's own "outside it: do NOT edit".
+
+**Impact:** five skills still instruct agents to use routing, rule files and a database facade
+this project does not have. Third consecutive step to report the list; the value added here is
+the line numbers. This is exactly the failure mode A5b was written to surface.
+
+**Proposed AGENTS.md change:** none — the fix belongs in a follow-up brief naming the five skills.
+
+**Status:** OPEN — needs a follow-up step.
+
+---
+
+## D-2026-11-15-11 — `delete-action-builder` cites a principle section that does not exist
+
+**Step:** `core/04-agents-and-rules-upgrade`.
+**Type:** RULE ERROR (in a skill).
+
+**Situation:** `delete-action-builder/SKILL.md:5` cites `02-framework-adapter-laravel.txt` for
+"the project's rich-domain principle" and the section it names has no counterpart in the real
+`02-framework-adapter-wordpress.txt`. This is a distinct defect from the two `core/03` tabled
+(citation to a nonexistent *file*, and Laravel-only *routing*): it is a citation to a nonexistent
+*section* of an existing file, so a search-and-replace of the filename would leave the reference
+still wrong.
+
+**Options considered:** correct the citation now; or record it with the rest.
+
+**Decision:** recorded, not corrected — `delete-action-builder` is outside this step's scope for
+the same reason as D-2026-11-15-10, and correcting a citation requires reading rule `02` to find
+which section the principle actually lives in, which is skill-rewrite work.
+
+**Basis:** §6 SCOPE; 09 A2.5.
+
+**Impact:** agents running that skill are pointed at a section that does not exist, so the
+principle is effectively unread. One row in the next skill-cleanup brief.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN — folds into the follow-up brief with D-2026-11-15-10.

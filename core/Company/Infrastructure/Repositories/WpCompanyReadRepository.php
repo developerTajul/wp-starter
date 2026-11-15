@@ -15,6 +15,7 @@ use Core\Company\Domain\ReadModels\CompanyProjectionDTO;
 use Core\Company\Domain\ValueObjects\CompanyFilter;
 use Core\Company\Infrastructure\Mappers\CompanyEntityMapper;
 use Core\Shared\Domain\DataObjects\PaginatedResult;
+use Core\Shared\Infrastructure\Repositories\BaseReadRepository;
 use RuntimeException;
 use wpdb;
 
@@ -29,7 +30,7 @@ use wpdb;
  *
  * @implements CompanyQueryContract
  */
-final class WpCompanyReadRepository implements CompanyQueryContract
+final class WpCompanyReadRepository extends BaseReadRepository implements CompanyQueryContract
 {
     /** The table's name without the WordPress prefix. */
     public const TABLE_SUFFIX = 'companies';
@@ -85,12 +86,13 @@ final class WpCompanyReadRepository implements CompanyQueryContract
     /**
      * @param CompanyEntityMapper $mapper
      * @param wpdb|null $wpdb Defaults to the `$wpdb` global, resolved lazily; see
-     *                        {@see db()}.
+     *                        {@see AbstractWpRepository::db()}.
      */
     public function __construct(
         private readonly CompanyEntityMapper $mapper,
-        private ?wpdb $wpdb = null,
+        ?wpdb $wpdb = null,
     ) {
+        parent::__construct($wpdb);
     }
 
     /**
@@ -373,8 +375,6 @@ final class WpCompanyReadRepository implements CompanyQueryContract
      */
     private function activitiesGroupedByDeal(int $companyId): array
     {
-        $db = $this->db();
-
         $dealRows = $this->rows(
             $this->prepare(
                 sprintf(
@@ -585,7 +585,7 @@ final class WpCompanyReadRepository implements CompanyQueryContract
      *
      * The failure is read from `last_error` instead, which `flush()` clears at the
      * start of each statement and the driver sets on error. This is the same test
-     * {@see findRow()} and `BaseRepository::rowExists()` use, so all three reads in
+     * {@see findRow()} and `BaseWriteRepository::rowExists()` use, so all three reads in
      * the module now agree on how a fault is recognised.
      *
      * @param string $sql An already-prepared statement.
@@ -665,18 +665,6 @@ final class WpCompanyReadRepository implements CompanyQueryContract
     }
 
     /**
-     * The fully-qualified table name.
-     *
-     * @param string $table The table name, without the WordPress prefix.
-     *
-     * @return string
-     */
-    private function tableName(string $table): string
-    {
-        return $this->db()->prefix . $table;
-    }
-
-    /**
      * A table name, backtick-quoted, for use as a column qualifier.
      *
      * A qualifier has to name the table the way the statement's own `FROM`/`JOIN`
@@ -698,22 +686,6 @@ final class WpCompanyReadRepository implements CompanyQueryContract
     }
 
     /**
-     * Wrap an identifier in backticks, escaping any backtick inside it.
-     *
-     * Names come from the prefix and a constant rather than from input, but a
-     * prefix containing a backtick would end the identifier early and name a
-     * different table, and `$wpdb` offers no helper for this.
-     *
-     * @param string $identifier
-     *
-     * @return string
-     */
-    private function escapeIdentifier(string $identifier): string
-    {
-        return str_replace('`', '``', $identifier);
-    }
-
-    /**
      * A column value that is absent when null or empty.
      *
      * @param mixed $value
@@ -727,34 +699,5 @@ final class WpCompanyReadRepository implements CompanyQueryContract
         }
 
         return (string) $value;
-    }
-
-    /**
-     * The `$wpdb` handle, resolved on first use.
-     *
-     * Lazy rather than constructor-injected, because WordPress owns this object:
-     * a constructor type-hint on `wpdb` would resolve through the container's
-     * auto-wiring to a freshly constructed, unconnected instance rather than the
-     * site's global one. Resolving here also means a repository built during
-     * `register()` is safe, which is when the provider builds one.
-     *
-     * @return wpdb
-     *
-     * @throws RuntimeException When there is no handle to resolve.
-     */
-    private function db(): wpdb
-    {
-        if ($this->wpdb instanceof wpdb) {
-            return $this->wpdb;
-        }
-
-        if (! isset($GLOBALS['wpdb']) || ! $GLOBALS['wpdb'] instanceof wpdb) {
-            throw new RuntimeException(
-                'No $wpdb instance is available. A repository cannot run outside WordPress, and it '
-                . 'cannot run during a hook that fires before the database is loaded.'
-            );
-        }
-
-        return $this->wpdb = $GLOBALS['wpdb'];
     }
 }

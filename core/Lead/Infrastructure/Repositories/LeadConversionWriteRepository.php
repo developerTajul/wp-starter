@@ -13,9 +13,9 @@ use wpdb;
 /**
  * `$wpdb`-backed writes for the lead conversion link.
  *
- * Not Eloquent: see {@see LeadNoteWriteRepository}. The Eloquent models and
- * `BaseRepository` live in a Laravel `vendor/` this plugin does not have, so the
- * class was unreachable while Composer's PSR-4 map compiled it regardless.
+ * Not Eloquent: see {@see LeadNoteWriteRepository}. The Eloquent models it would
+ * need live in a Laravel `vendor/` this plugin does not have, so the class was
+ * unreachable while Composer's PSR-4 map compiled it regardless.
  *
  * `lead_conversions` records that a lead became a deal, since `deals` carries no
  * `lead_id`. This class is one of the few permitted to know that, so "how is a

@@ -9,7 +9,7 @@ use Core\Auth\Domain\Contracts\AuthRepositoryContract;
 use Core\Auth\Domain\Exceptions\AuthDuplicateException;
 use Core\User\Domain\Entities\UserEntity;
 use Core\Auth\Infrastructure\Mappers\AuthEntityMapper;
-use Core\Shared\Infrastructure\Repositories\BaseRepository;
+use Core\Shared\Infrastructure\Repositories\BaseWriteRepository;
 use Illuminate\Database\QueryException;
 use RuntimeException;
 
@@ -18,7 +18,7 @@ use RuntimeException;
  *
  * @implements AuthRepositoryContract
  */
-final class AuthWriteRepository extends BaseRepository implements AuthRepositoryContract
+final class AuthWriteRepository extends BaseWriteRepository implements AuthRepositoryContract
 {
     /**
      * SQLSTATE for an integrity constraint violation - the unique email index
