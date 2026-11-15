@@ -667,3 +667,39 @@ or point SQL failures at the connection-level fatal instead.
 instruction.
 
 **Status:** OPEN — needs the developer's call on the row's target.
+
+---
+
+## D-2026-11-15-19 — "any output" is an over-broad halt condition for the tracking guard
+
+**Step:** `core/07-autonomous-fix-loop`.
+**Type:** RULE CONFLICT (plan instruction vs. the mechanics of the command it names).
+
+**Situation:** the plan requires `git check-ignore -v .claude/rules .claude/skills docs/ai-reports` to
+be run and says: "If this command returns ANY output, HALT immediately." That is not a safe reading
+of the command. `git check-ignore -v` prints the deciding pattern for a path *and still exits 0* for
+an ignored path — but it also prints a line for a **negation** rule (`!.claude/rules/`) when the path
+is in fact **tracked**. This project's `.gitignore` uses exactly that shape, established in `core/04`
+to keep `.claude/rules/` and `.claude/skills/` tracked while ignoring local junk (D-2026-11-15-09).
+So the plan's literal condition would halt on a healthy repository: the tracked case is the one that
+prints.
+
+**Options considered:** (a) apply the literal condition and halt; (b) drop the negations to silence
+the command, which un-tracks the rules and skills again — the original bug; (c) run the plan's
+command verbatim and judge the outcome by exit code, which is what the command actually reports.
+
+**Decision:** (c). The command was run **verbatim** as the plan specifies, returned no output with
+exit 1, and the step proceeded. The plan's halt condition is restated for future steps as: a **path
+is ignored** iff `git check-ignore -q <path>` exits 0; printed lines alone are not a halt.
+
+**Basis:** 09 A9 precedence 3 (a specific rule file over a plan's acceptance wording where the two
+conflict) plus the RULE CONFLICT record required by A9; the same defect was already recorded once as
+D-2026-11-15-09, so this is its second occurrence in a plan.
+
+**Impact:** no file changed for this decision; the gate is documented in the report with the command
+output and its exit code so the reading is checkable. Reversible.
+
+**Proposed AGENTS.md change:** none — §0 already states the guard check correctly. The fix belongs in
+the plan template, which has now produced this defect twice.
+
+**Status:** OPEN — second occurrence; worth correcting the template before the next plan.
