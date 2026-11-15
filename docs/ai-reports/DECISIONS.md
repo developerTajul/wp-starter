@@ -706,6 +706,27 @@ the plan template, which has now produced this defect twice.
 
 ---
 
+## D-2026-11-15-21 — the local pre-commit hook validates staged blobs
+
+**Step:** `core/09-pre-commit-hooks`.
+**Type:** GAP.
+
+**Situation:** the plan's lint example runs `php -l "$file"` against the working-tree path. A commit hook should validate what is actually staged; a file can differ between the index and the worktree, and filenames can contain spaces or newlines.
+
+**Options considered:** (a) run tools against working-tree paths as shown; (b) read each staged blob from the Git index and pipe it to the checker; (c) block commits whenever index and worktree differ.
+
+**Decision:** (b). Enumerate paths NUL-delimited, then feed `git show :<path>` into PHP lint and the debug scan. Exclude deleted entries and skip binary blobs for text scanning. Keep the hook local at `.git/hooks/pre-commit`, as requested, without changing `core.hooksPath` or adding an installer.
+
+**Basis:** 09 A9 tier 2 (no rule covers staged-vs-working-tree validation); judgment: inspecting the committed snapshot is the smallest correct pre-commit check and preserves support for unusual filenames.
+
+**Impact:** `.git/hooks/pre-commit` and this step's report/log. The hook is checkout-local and is not distributed through Git.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN — a repository-managed installation mechanism is a separate scope decision.
+
+---
+
 ## D-2026-11-15-20 — persona mandates are bounded by project rules and hard stops
 
 **Step:** `core/08-specialized-agent-personas`.
