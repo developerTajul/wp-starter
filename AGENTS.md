@@ -146,5 +146,15 @@ Everything Core needs from outside is a `...Contract` interface in Core, impleme
 [ ] Each Contract bound once (shared in `AppServiceProvider`, module in its provider).
 [ ] Non-existence of every created file was verified.
 
+## 15 RUNTIME DIAGNOSTICS & LOG WATCHER
+Binding when investigating a runtime error in `wp-content/debug.log` (skill: `.claude/skills/log-watcher/`).
+- THE LOG IS EVIDENCE OF A FAILURE, NOT OF A RULE BREACH. **The log identifies the failure; the rule matrix identifies where to investigate; the source code confirms whether a rule was actually violated.** Never report a rule as violated on log output alone.
+- MANDATORY PIPELINE, in order: (1) Log Analysis — locate the block with `grep -n -C`, read the full stack trace; (2) SCOPE GATE — does any frame point into `app/`, `core/`, `framework/` or `routes/`? If not, the entry is OUT OF SCOPE (third-party plugin, WP core, `vendor/`, environment) or a STALE ENTRY, and no rule of ours can be cited; (3) Mapping — name the **Primary Investigation Rule** and its confidence, never a verdict; (4) Source Inspection — open the real file at the exact frame and quote the lines; (5) Confirm Violation — only now, and `NO VIOLATION` and `INCONCLUSIVE` are valid outcomes. Skipping the gate or the source read is the failure this section exists to prevent.
+- LOW-SEVERITY ENTRIES ARE CONTEXT, NOT NOISE: read Warnings and Notices around a fatal; a warning immediately before a fatal is frequently its cause. Severity ranks effort, never evidence.
+- THE LOG PATH IS RELATIVE TO ITS CWD (`wp-content/debug.log` from the WP root, `../../debug.log` from this plugin's root). Confirm the path resolved to a real file before concluding the log is clean — an empty result from a wrong path is the commonest false negative.
+- LOG ENTRIES GO STALE: verify the cited rule file exists and the quoted line still matches before reporting. A stack frame pointing at code that has since changed is a stale entry, not a finding.
+- READ-ONLY: diagnosing never edits the code it finds, and never deletes, truncates or rotates the log. A fix is a separate, requested step.
+- Report in the strict 4-part structure: Log Evidence / Primary Investigation Area / Source Inspection Finding / Confirmed Violation & Compliant Fix.
+
 ## RULE FILE INDEX (`.claude/rules/`)
 01 philosophy (always) | 02 WordPress adapter, config, DI, `$wpdb`, security (app/, config, adapters, porting) | 03 new-module scaffolding | 04 CRUD pipeline | 05 Entities, Services, DTOs | 06 ports, porting, audit | 07 testing (PAUSED, on request only) | 08 events and queues | 09 autonomous execution (always when executing a plan) | 10 framework package (JOB F only) | 11 fluent database (PAUSED, on request only)

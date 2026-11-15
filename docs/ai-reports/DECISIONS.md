@@ -562,3 +562,108 @@ convention that a prohibitive item names its subject — over a plan's acceptanc
 "zero hits that *instruct* X", not "zero hits for X".
 
 **Status:** OPEN.
+
+---
+
+## D-2026-11-15-16 — the pipeline needs a Scope Gate before Mapping
+
+**Step:** `core/06-log-watcher-skill-enhanced`.
+**Type:** GAP (the plan's pipeline omits a step it depends on).
+
+**Situation:** the plan mandates a 4-step sequence, Log -> Mapping -> Source Inspection -> Confirm
+Violation, and its own guiding principle says a mapping is a lead, not a verdict. Neither the
+sequence nor the matrix contains any check on *whose code* failed. Running the pipeline against the
+live `wp-content/debug.log` shows why that matters: of 6 Fatal blocks and 4 distinct messages, the
+owners are a **deleted temp probe** (`.probe-del2.php`), a **third-party plugin**
+(`wedevs-academy/vendor/autoload.php`), **WordPress core** (`wp-admin/includes/plugin.php`), and a
+**PHP platform check** (`vendor/composer/platform_check.php`). Frame census: 7 WordPress core,
+4 our `tests/manual/probe-*.php`, 2 our `vendor/`, 4 outside, and only 4 in scope
+(`app/` 2, `framework/` 2 — the same single fault). Applying Mapping to the out-of-scope entries
+would attribute a third-party plugin's missing dependency to `02` §5 (our DI bindings).
+
+**Options considered:** (a) the plan's exact 4 steps, mapping every entry; (b) insert a Scope Gate
+between Log Analysis and Mapping, and report non-owned frames as OUT OF SCOPE with their owning
+path; (c) add the ownership note as advisory guidance inside Mapping.
+
+**Decision:** (b), after raising it with the developer, who chose the gate. It is a hard step, not a
+note: an entry whose trace never reaches `app/`, `core/`, `framework/` or `routes/` cannot be a
+breach of this project's rules, and the skill says so plainly.
+
+**Basis:** 09 A9 precedence 1 (the developer's explicit instruction in the current brief) resolving
+a gap the plan does not cover. The plan's own guiding principle supports it — the matrix identifies
+*where to investigate*, which is meaningless for code our rules do not govern.
+
+**Impact:** the skill's pipeline is 5 steps; the report states this as Deviation 1. It also gives
+the log's stale-frame case a home (a frame pointing at deleted code is classified, not mapped).
+
+**Proposed AGENTS.md change:** none beyond the §15 added by this step, which already encodes the
+gate.
+
+**Status:** OPEN — the plan's STEP numbering (4 steps) and the skill (5) now differ by design.
+
+---
+
+## D-2026-11-15-17 — the plan's log path is cwd-dependent
+
+**Step:** `core/06-log-watcher-skill-enhanced`.
+**Type:** RULE ERROR (in the plan's command).
+
+**Situation:** the plan gives `grep -n -C 5 "Fatal error" wp-content/debug.log`. That path is
+correct from the WordPress root (`wp-lead-bridge/`) but wrong from this project's working directory,
+the plugin root (`wp-content/plugins/wp-mini-laravel/`), where the real path is `../../debug.log`.
+Verified: `wp-content/debug.log` exists from the WP root; there is **no** `debug.log` inside the
+plugin directory. The failure mode is silent — a wrong path returns empty output, which reads
+exactly like "the log is clean", producing a false negative that looks like a finding of no errors.
+
+**Options considered:** (a) the plan's single path; (b) teach both paths with the cwd each assumes;
+(c) resolve the path into a variable and require the cwd to be stated.
+
+**Decision:** (b), after raising it with the developer, who chose both paths. The skill opens with
+Step 0, a table of cwd -> path, and requires confirming the path resolves to a real file
+(`ls -la`) before any conclusion.
+
+**Basis:** 09 A9 precedence 1 (the developer's instruction in the brief); 09 A2.3 (verify, don't
+assume) and A6 C1 (files planned exist) both argue for the check.
+
+**Impact:** the skill has a Step 0 the plan does not describe; the report states it as Deviation 2.
+The `AGENTS.md` §15 bullet records the same cwd rule.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN — plan command to correct if reused.
+
+---
+
+## D-2026-11-15-18 — the matrix's `mysqli_sql_exception` row does not match this log
+
+**Step:** `core/06-log-watcher-skill-enhanced`.
+**Type:** AMBIGUOUS BRIEF / RULE ERROR (matrix row vs. observed evidence).
+
+**Situation:** the plan's matrix makes `mysqli_sql_exception` and SQL syntax errors a **High**
+confidence pointer to `02` §7 (Persistence). The live log contains exactly one `mysqli` entry and it
+is a **`PHP Warning`** — `mysqli_real_connect(): (HY000/2002): No connection could be made` — a
+connection failure, not the row's exception class. Separately, `02` §7.6 requires adapters to
+convert `$wpdb` failures into `\RuntimeException` without SQL in the message, which suggests a
+`mysqli_sql_exception` should rarely if ever reach the log in this project at all.
+
+**Options considered:** (a) rewrite the row to target `\RuntimeException` and connection fatals;
+(b) keep the row as the plan wrote it and record the mismatch; (c) keep the row and add both
+exception classes.
+
+**Decision:** (b) — the row is kept verbatim as the plan specifies, and the mismatch is recorded
+here and in the report. Renaming a matrix row the plan fixes by name is a scope expansion on a
+stronger basis than I have; the developer can decide with this evidence in hand. The skill does not
+overclaim: the row's rationale already says "direct `$wpdb`/query mismatch", and Mapping is
+explicitly a lead, not a verdict.
+
+**Basis:** §6 SCOPE (change nothing outside the prompt) and 09 A2.2 (a minor ambiguity is recorded,
+not halted on).
+
+**Impact:** the first matrix row may be aimed at an exception class this project's `02` §7.6 forbids
+from escaping the adapter. A future revision should either add `\RuntimeException` from an adapter,
+or point SQL failures at the connection-level fatal instead.
+
+**Proposed AGENTS.md change:** none — the fix belongs in the skill's matrix, on the developer's
+instruction.
+
+**Status:** OPEN — needs the developer's call on the row's target.
