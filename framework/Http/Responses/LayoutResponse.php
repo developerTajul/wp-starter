@@ -80,6 +80,19 @@ final class LayoutResponse implements ResponseInterface
         ]);
     }
 
+    /**
+     * The page this layout wraps, in the child's own shape.
+     *
+     * Delegates rather than returning the layout's own rendered output: the
+     * layout adds chrome, not content, so a caller asking for the body is asking
+     * for what the child would have sent. The reusable page title lives in that
+     * same data - see {@see render()}.
+     */
+    public function data(): mixed
+    {
+        return $this->child->data();
+    }
+
     public function status(): int
     {
         return $this->child->status();

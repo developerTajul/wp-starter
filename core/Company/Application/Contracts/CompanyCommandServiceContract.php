@@ -39,4 +39,16 @@ interface CompanyCommandServiceContract
      * @return Result
      */
     public function deleteCompany(int $companyId): Result;
+
+    /**
+     * Deletes several companies as one unit of work.
+     *
+     * All or nothing: a single statement that fails, or an id that matches no
+     * row, rolls the whole batch back rather than leaving part of it deleted.
+     *
+     * @param list<int> $companyIds
+     *
+     * @return Result
+     */
+    public function deleteMultiple(array $companyIds): Result;
 }

@@ -22,7 +22,7 @@ use wpdb;
 final class WpCompanyWriteRepository extends BaseWriteRepository implements CompanyRepositoryContract
 {
     /** The table's name without the WordPress prefix. */
-    private const TABLE_SUFFIX = 'companies';
+    private const TABLE_NAME = 'companies';
 
     /**
      * The columns a read-back selects, in a fixed order.
@@ -80,8 +80,8 @@ final class WpCompanyWriteRepository extends BaseWriteRepository implements Comp
                 'created_at' => $now,
                 'updated_at' => $now,
             ],
-            self::TABLE_SUFFIX,
-            'insert into ' . self::TABLE_SUFFIX
+            self::TABLE_NAME,
+            'insert into ' . self::TABLE_NAME
         );
 
         return $this->readBack($id);
@@ -105,7 +105,7 @@ final class WpCompanyWriteRepository extends BaseWriteRepository implements Comp
         $this->write(
             $companyId,
             [...$this->mapper->toPersistenceArray($company), 'updated_at' => $this->now()],
-            self::TABLE_SUFFIX,
+            self::TABLE_NAME,
             sprintf('update company %d', $companyId)
         );
 
@@ -130,7 +130,7 @@ final class WpCompanyWriteRepository extends BaseWriteRepository implements Comp
     {
         $row = $this->findRecordForUpdate(
             $companyId,
-            self::TABLE_SUFFIX,
+            self::TABLE_NAME,
             sprintf('lock company %d for update', $companyId)
         );
 
@@ -155,7 +155,7 @@ final class WpCompanyWriteRepository extends BaseWriteRepository implements Comp
     {
         $deleted = $this->deleteRecord(
             $companyId,
-            self::TABLE_SUFFIX,
+            self::TABLE_NAME,
             sprintf('delete company %d', $companyId)
         );
 
@@ -186,7 +186,7 @@ final class WpCompanyWriteRepository extends BaseWriteRepository implements Comp
             sprintf(
                 'SELECT `%s` FROM `%s` WHERE `id` = %%d LIMIT 1',
                 implode('`, `', self::COLUMNS),
-                $this->escapeIdentifier($this->tableName(self::TABLE_SUFFIX))
+                $this->escapeIdentifier($this->tableName(self::TABLE_NAME))
             ),
             $companyId
         ), self::OUTPUT_ASSOC);

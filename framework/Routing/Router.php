@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Framework\Routing;
 
 use DevLinkStudios\WPServiceContainer\Container;
+use Framework\Http\Contracts\ResponseInterface;
 use Framework\Http\Request;
 use Framework\Http\Responses\RedirectResponse;
 use Framework\Routing\Contracts\Middleware;
@@ -13,6 +14,7 @@ use Framework\Routing\Exceptions\RouteResolutionException;
 use Throwable;
 use WP_Error;
 use WP_REST_Request;
+use WP_REST_Response;
 
 /**
  * Collects routes and publishes them to the WordPress REST API.
@@ -33,7 +35,10 @@ use WP_REST_Request;
  * for every project already using them, for no gain.
  *
  * For new code, prefer {@see Adapters\RestApiRouterAdapter}, which is this
- * behaviour behind the uniform interface.
+ * behaviour behind the uniform interface. Note that the two are alternatives, not
+ * layers: a project publishes its REST routes through one of them, and
+ * {@see RouteServiceProvider} publishes through this class. Both therefore carry
+ * the same response translation - see {@see toRestResponse()}.
  */
 class Router implements RouterInterface
 {
@@ -298,9 +303,85 @@ class Router implements RouterInterface
         // from the superglobals at plugin load. Bound *before* the controller is
         // resolved, because a constructor may type-hint it too - resolving first
         // and binding afterwards would leave the constructor holding the wrong one.
-        return $this->withHttpRequest($request, function () use ($route, $request): mixed {
-            return $this->dispatchTo($route, $request);
-        });
+        //
+        // The unwrap is applied here rather than inside the closure because this
+        // return value is the single thing WordPress's REST server serializes.
+        return $this->toRestResponse(
+            $this->withHttpRequest($request, function () use ($route, $request): mixed {
+                return $this->dispatchTo($route, $request);
+            })
+        );
+    }
+
+    /**
+     * Translate a framework response into the one WordPress's REST server renders.
+     *
+     * A controller that returns a {@see ResponseInterface} - the shape the web
+     * domain sends directly - cannot be serialized as-is. WordPress wraps whatever
+     * a REST callback returns in `new WP_REST_Response($value)` and JSON-encodes
+     * `get_data()`, so handing it a response OBJECT emits `{}` under a 200: the
+     * object has no public properties, and nothing reports a fault because nothing
+     * failed. The work ran and the status was correct; only the last hop was lost.
+     *
+     * This is why a controller returning a `JsonResponse` used to answer every
+     * REST route with an empty body while the web domain, whose adapter *sends*
+     * its responses, was unaffected.
+     *
+     * Unwrapping is what lets one controller contract serve both domains, which is
+     * the point of returning a response type rather than an array: the status and
+     * the headers travel with the body instead of being re-decided by each caller.
+     * `data()` and `status()` are the two methods the contract guarantees.
+     *
+     * Anything that is not a `ResponseInterface` is returned untouched. An array, a
+     * `WP_REST_Response`, and a `WP_Error` from this class's own failure paths
+     * already mean what they mean to WordPress, and re-wrapping them would change a
+     * working endpoint.
+     *
+     * The identical translation lives on {@see Adapters\RestApiRouterAdapter}, which
+     * is the same router behind the uniform interface. Both carry it because both
+     * can be the object publishing a project's REST routes, and a project only ever
+     * uses one - see {@see RouteServiceProvider}, which publishes through this class.
+     *
+     * @return mixed A WP_REST_Response for a framework response, the value itself otherwise.
+     */
+    private function toRestResponse(mixed $result): mixed
+    {
+        if (! $result instanceof ResponseInterface) {
+            return $result;
+        }
+
+        return new WP_REST_Response(
+            $result->data(),
+            $result->status(),
+            $this->responseHeaders($result)
+        );
+    }
+
+    /**
+     * The headers a framework response carries, when it declares any.
+     *
+     * Read through `method_exists` rather than the contract, because headers are
+     * genuinely per-implementation: `JsonResponse` holds them in its options bag
+     * while `HtmlResponse` has real property. A 429's `Retry-After` and a 201's
+     * `Location` are exactly the details a client acts on, so they are forwarded
+     * where they exist rather than dropped for the sake of a tidy signature.
+     *
+     * @return array<string, string>
+     */
+    private function responseHeaders(ResponseInterface $response): array
+    {
+        if (! method_exists($response, 'options')) {
+            return [];
+        }
+
+        $options = $response->options();
+
+        /** @var array<string, string> $headers */
+        $headers = is_array($options) && is_array($options['headers'] ?? null)
+            ? $options['headers']
+            : [];
+
+        return $headers;
     }
 
     /**

@@ -67,6 +67,17 @@ final class HtmlResponse implements ResponseInterface
         echo $this->html;
     }
 
+    /**
+     * The rendered markup this response carries.
+     *
+     * The body without the sending, so a caller that needs the page - a layout
+     * wrapping it, a test asserting it - does not have to capture output.
+     */
+    public function data(): mixed
+    {
+        return $this->html;
+    }
+
     public function status(): int
     {
         return $this->status;

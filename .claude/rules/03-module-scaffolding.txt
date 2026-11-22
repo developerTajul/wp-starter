@@ -37,8 +37,8 @@ Three classes in `core/Shared/Infrastructure/Repositories/`, splitting the conne
 | `duplicateException(Throwable): Throwable` | override hook: a module returns its own conflict exception |
 | `throwIfDuplicate()`, `now()`, `formatsFor()`, `quoteColumn()`, `placeholderFor()` | duplicate detection from `last_error`, UTC timestamp, `%d`/`%f`/`%s` choices, qualified-column quoting |
 
-**`BaseReadRepository.php`** — `abstract class BaseReadRepository extends AbstractWpRepository`. Deliberately empty: it grants the connection layer with no write method in the chain, which is what makes the CQRS split enforceable by inheritance. Add a helper only when two or more read adapters need the same one.
-Every value goes through `prepare()`/format arrays; table/column names are constants; no raw user data in SQL; a failed statement raises rather than reading as an empty result.
+**`BaseReadRepository.php`** — `abstract class BaseReadRepository extends AbstractWpRepository`. Shared read helpers only: `findRecordById(int $id, string $table): ?array` (prepared `SELECT * ... LIMIT 1`) and `rowExists(int $id, string $table): bool` (prepared `SELECT COUNT(*)`). If either returns `null` while `$wpdb->last_error !== ''`, throw `\RuntimeException`; an absent row with no database error remains a normal `null`/`false` result. It inherits no write method and adds no `FOR UPDATE` lock, preserving the CQRS split.
+Every value goes through `prepare()`/format arrays; table/column names are code constants; no raw user data in SQL; a failed statement raises rather than reading as an empty result.
 
 ## 7.1.1 MEMBER RULES (derive everything from the PROVIDED schema; never invent or omit columns)
 Entity and Enum are FULLY implemented at scaffold time (mechanical schema mapping); Services, Contracts, Repositories stay empty skeletons; Entity BEHAVIOUR methods (rules, transitions, `create()`) are business logic: `// TODO:` until the use case.

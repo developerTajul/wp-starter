@@ -167,15 +167,7 @@ final class WpCompanyReadRepository extends BaseReadRepository implements Compan
      */
     public function findById(int $companyId): ?CompanyEntity
     {
-        $row = $this->findRow(
-            sprintf(
-                'SELECT `%s` FROM `%s` WHERE `id` = %%d LIMIT 1',
-                implode('`, `', self::COLUMNS),
-                $this->escapeIdentifier($this->tableName(self::TABLE_SUFFIX))
-            ),
-            [$companyId],
-            sprintf('read company %d', $companyId)
-        );
+        $row = $this->findRecordById($companyId, self::TABLE_SUFFIX);
 
         return $row === null ? null : $this->mapper->toEntity($row);
     }

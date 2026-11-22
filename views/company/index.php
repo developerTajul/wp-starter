@@ -10,8 +10,8 @@ declare(strict_types=1);
  *
  * Every address arrives from the controller already resolved: this view names no
  * route and calls no WordPress URL helper, which is what lets it render outside a
- * full admin request. The two closures below compose a query string onto an
- * address they were handed.
+ * full admin request. The per-record addresses come as two callables the
+ * controller built, so the template composes no URL of its own.
  *
  * The page number travels on the query string as `paged`, WordPress's own key for
  * a list table's page. Never `page`: on a wp-admin screen that carries the menu
@@ -25,10 +25,8 @@ declare(strict_types=1);
  * @var string                                                           $routeAction
  * @var string                                                           $nonceField
  * @var string                                                           $redirectTo
- * @var string                                                           $editUrl
- * @var string                                                           $editPageParam
- * @var string                                                           $editPageValue
- * @var string                                                           $editIdParam
+ * @var callable(int): string                                            $editUrlFor
+ * @var callable(int): string                                            $showUrlFor
  * @var string                                                           $deleteFormAction
  * @var string                                                           $deleteRouteAction
  * @var string                                                           $deleteNonceField
@@ -83,27 +81,6 @@ $listUrl = static function (array $overrides) use ($screen): string {
     return $query === [] ? $base : $base . '&' . http_build_query($query);
 };
 
-/**
- * The edit screen's address for one record.
- *
- * `$editUrl` already names the screen - the route's path is the slug, and the URL
- * generator emits `admin.php?page={slug}` from it - so the slug is added only when
- * that address does not already carry it. The record id joins with the separator
- * the address needs.
- *
- * @param int $companyId The record the link is for.
- */
-$editUrlFor = static function (int $companyId) use ($editUrl, $editPageParam, $editPageValue, $editIdParam): string {
-    $namesScreen = str_contains($editUrl, $editPageParam . '=');
-
-    $query = $namesScreen
-        ? [$editIdParam => $companyId]
-        : [$editPageParam => $editPageValue, $editIdParam => $companyId];
-
-    $separator = str_contains($editUrl, '?') ? '&' : '?';
-
-    return $editUrl . $separator . http_build_query($query);
-};
 ?>
 
 <h1 class="wp-heading-inline">Companies</h1>
@@ -183,21 +160,24 @@ $editUrlFor = static function (int $companyId) use ($editUrl, $editPageParam, $e
                     ?>
                     <td class="title column-title has-row-actions column-primary" data-colname="Name">
                         <strong>
+                            <?php
+                            // The row title opens the record's own screen. WordPress
+                            // marks this cell `column-primary`, so it is the one a
+                            // narrow screen keeps - which makes the name the natural
+                            // link target, the same place every core list table puts it.
+                            ?>
                             <a class="row-title"
-                               href="<?= e($listUrl([])) ?>"
+                               href="<?= e($showUrlFor($company->id)) ?>"
                                aria-label="<?= e($company->name) ?>"><?= e($company->name) ?></a>
                         </strong>
 
                         <?php // Hidden until the row is hovered or focused, which is what lets them sit under the title. ?>
                         <div class="row-actions">
+                            <span class="view">
+                                <a href="<?= e($showUrlFor($company->id)) ?>"
+                                   aria-label="View <?= e($company->name) ?>">View</a> |
+                            </span>
                             <span class="edit">
-                                <?php
-                                // The record is named by a query parameter beside the
-                                // screen's slug, not by a path under it: WordPress picks
-                                // an admin screen by matching `?page=` against the slugs
-                                // it was handed at `admin_menu`, and a slug is one string
-                                // with no segments.
-                                ?>
                                 <a href="<?= e($editUrlFor($company->id)) ?>"
                                    aria-label="Edit <?= e($company->name) ?>">Edit</a> |
                             </span>

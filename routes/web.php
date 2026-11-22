@@ -79,6 +79,15 @@ Route::group([
                 'hidden'      => true,
             ]);
 
+        Route::get('company-show', [CompanyController::class, 'show'])
+            ->name('companies.show')
+            ->withOptions([
+                'page_title'  => 'Company Details',
+                'menu_title'  => 'Company Details',
+                'capability'  => CompanyController::CAPABILITY,
+                'hidden'      => true,
+            ]);
+
         Route::post('companies/delete', [CompanyController::class, 'destroy'])
             ->name('company.destroy')
             ->withOptions(['action' => CompanyController::DESTROY_ACTION])

@@ -91,7 +91,7 @@ This skill scaffolds a new Domain-Driven Design (DDD) module using the architect
 
 7. **Infrastructure Layer Generation:**
     - `Wp{ModuleName}WriteRepository`: a `final class` extending `BaseWriteRepository` and implementing `{ModuleName}RepositoryContract`, with a constructor taking the injected `{ModuleName}EntityMapper` plus `?wpdb $wpdb = null` (passed to `parent::__construct($wpdb)`; the handle resolves lazily, see `03`). No methods.
-    - `Wp{ModuleName}ReadRepository`: a `final class` extending `BaseReadRepository` and implementing `{ModuleName}QueryContract`, same constructor shape. No methods. `BaseReadRepository` inherits no write method, so the CQRS boundary holds by inheritance.
+    - `Wp{ModuleName}ReadRepository`: a `final class` extending `BaseReadRepository` and implementing `{ModuleName}QueryContract`, same constructor shape. Implement required query-port methods; use shared `findRecordById()` and `rowExists()` where they match the operation. `BaseReadRepository` inherits no write method, so the CQRS boundary holds by inheritance.
     - Both declare the table suffix as a private constant (e.g. `private const TABLE_SUFFIX = '{module}';`) and pass it per call to the base helpers.
     - `{ModuleName}EntityMapper`: `toEntity(array $row)` (the `ARRAY_A` row to Entity) and `toPersistenceArray(Entity)` (Entity to table array). Both are mechanical schema mappings and are fully implemented. `toPersistenceArray()` skips the primary key and auto-managed timestamps, and unwraps enum properties with `->value`.
     - Any placeholder method that infrastructure constraints force you to declare must throw `\LogicException('Method not implemented')`.

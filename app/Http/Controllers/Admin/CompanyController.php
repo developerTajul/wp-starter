@@ -83,15 +83,20 @@ final class CompanyController
     /**
      * Builds row action wiring data.
      *
+     * The per-row addresses are built here rather than in the template: `route()`
+     * yields an admin screen URL with no room for a record id (a wp-admin screen
+     * is addressed by its slug, and the slug is one string with no segments), so
+     * the id has to be composed onto the address separately. That composition is
+     * route knowledge, which belongs to the layer that owns the routes - the view
+     * receives two callables and only calls them.
+     *
      * @return array<string, mixed>
      */
     private function rowActionWiring(): array
     {
         return [
-            'editUrl' => route('companies.edit'),
-            'editPageParam' => 'page',
-            'editPageValue' => self::EDIT_SLUG,
-            'editIdParam' => self::ROW_ID_PARAM,
+            'editUrlFor' => fn (int $companyId): string => $this->recordUrl(route('companies.edit'), $companyId),
+            'showUrlFor' => fn (int $companyId): string => $this->recordUrl(route('companies.show'), $companyId),
             'deleteFormAction' => admin_url('admin-post.php'),
             'deleteRouteAction' => self::DESTROY_ACTION,
             'deleteNonceField' => wp_nonce_field(self::DESTROY_ACTION, '_wpnonce', true, false),
@@ -152,14 +157,32 @@ final class CompanyController
     }
 
     /**
-     * Shows a single company.
+     * Shows one company's 360-degree profile.
      *
-     * @param string $id
+     * The record is named by a query parameter beside the screen's slug rather
+     * than by a path placeholder: WordPress picks an admin screen by matching
+     * `?page=` against the slugs it was handed at `admin_menu`, and a slug is a
+     * single string with no segments - the same reason the edit and delete
+     * handlers read their id from the submission.
+     *
+     * @param Request $request
      * @return ResponseInterface
      */
-    public function show(string $id): ResponseInterface
+    public function show(Request $request): ResponseInterface
     {
-        return view('company.show', ['company' => ['id' => $id]])->withTitle('Company');
+        $id = $this->submittedId($request);
+
+        if ($id === null) {
+            return redirect()->route('companies.index')->with('error', 'No company was selected.');
+        }
+
+        $result = $this->companyQueryService->getCompanyDetails($id);
+
+        if ($result->isFailure()) {
+            return redirect()->route('companies.index')->with('error', $result->message());
+        }
+
+        return view('company.show', ['company' => $result->getData()])->withTitle('Company Details');
     }
 
     /**
@@ -193,7 +216,7 @@ final class CompanyController
                 'phone' => $company->phone,
                 'address' => $company->address,
             ],
-            ...$this->formWiring(self::UPDATE_ACTION, $this->editScreenUrl($company->id)),
+            ...$this->formWiring(self::UPDATE_ACTION, $this->recordUrl(route('companies.edit'), $company->id)),
         ])->withTitle('Edit company');
     }
 
@@ -275,23 +298,16 @@ final class CompanyController
             return redirect()->route('companies.index')->with('error', 'No companies were selected.');
         }
 
-        $deleted = 0;
-        $failure = null;
+        // One call for the whole selection: the Service runs the batch inside a
+        // single transaction, so a failure deletes none of them. Looping here
+        // would commit each deletion on its own and leave a half-applied batch.
+        $result = $this->companyCommandService->deleteMultiple($ids);
 
-        foreach ($ids as $id) {
-            $result = $this->companyCommandService->deleteCompany($id);
-
-            if ($result->isFailure()) {
-                $failure = $result->message();
-                break;
-            }
-
-            $deleted++;
+        if ($result->isFailure()) {
+            return redirect()->route('companies.index')->with('error', $result->message());
         }
 
-        if ($failure !== null) {
-            return redirect()->route('companies.index')->with('error', $failure);
-        }
+        $deleted = count($ids);
 
         return redirect()->route('companies.index')->with(
             'notice',
@@ -366,14 +382,26 @@ final class CompanyController
     }
 
     /**
-     * Generates the edit screen URL for a record.
+     * Appends a record id to a screen's address.
      *
-     * @param int $companyId
+     * `route()` cannot carry it: a wp-admin screen is resolved by matching
+     * `?page=` against a slug, and a slug has no path segments to substitute, so
+     * a parameter passed to `route()` for such a screen is dropped without a
+     * warning (see {@see \Framework\Routing\UrlGenerator::compileAdminPage()}).
+     * The id therefore travels on the query string, which is also how the edit
+     * and delete handlers read it back.
+     *
+     * The separator is chosen from the address rather than assumed: `route()`
+     * returns `admin.php?page=...`, but a base that ever carried no query string
+     * would otherwise gain a stray `&`.
+     *
+     * @param string $base     The screen's address, as `route()` built it.
+     * @param int    $companyId The record being linked to.
+     *
      * @return string
      */
-    private function editScreenUrl(int $companyId): string
+    private function recordUrl(string $base, int $companyId): string
     {
-        $base = route('companies.edit');
         $separator = str_contains($base, '?') ? '&' : '?';
 
         return $base . $separator . http_build_query([self::ROW_ID_PARAM => $companyId]);

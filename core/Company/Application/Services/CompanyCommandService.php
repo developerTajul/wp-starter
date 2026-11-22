@@ -167,6 +167,45 @@ final class CompanyCommandService implements CompanyCommandServiceContract
     }
 
     /**
+     * Deletes several companies as one unit of work.
+     *
+     * The whole set runs inside ONE transaction boundary, so the batch is atomic:
+     * every id in the list is deleted or none is. The deletions are issued one
+     * row at a time through the write port rather than as a single `IN (...)`
+     * statement, because the port speaks in single-record operations and a
+     * repository that grew a bulk-delete method would carry a use case's
+     * cardinality into the persistence contract.
+     *
+     * An id matching no row throws from the adapter and aborts the batch. That is
+     * the point of the operation: a bulk delete that leaves some rows behind after
+     * reporting a failure is worse than one that leaves all of them, because the
+     * stored state no longer matches what the operator was told.
+     *
+     * @param list<int> $companyIds
+     *
+     * @return Result
+     */
+    public function deleteMultiple(array $companyIds): Result
+    {
+        return $this->executeInTransaction(
+            operation: function () use ($companyIds): Result {
+                foreach ($companyIds as $companyId) {
+                    $this->companyRepository->delete($companyId);
+                }
+
+                return Result::success(
+                    data: null,
+                    message: $this->translator->translate(key: 'companies.deleted'),
+                );
+            },
+            logMessage: 'Bulk company deletion failed.',
+            fallbackMessageKey: 'companies.errors.delete_failed',
+            fallbackErrorCode: self::ERROR_DELETE_FAILED,
+            context: ['company_ids' => $companyIds],
+        );
+    }
+
+    /**
      * Runs a write use case inside the transaction boundary and converts its
      * failures into a Result. The callback throws on a violation after a write,
      * so a partial write is rolled back rather than committed.

@@ -1190,8 +1190,16 @@ The adapter builds these through the central `Handler`, so the _decisions_ — s
 envelope, whether the message is safe to show, and the transaction rollback — come
 from one place while the _shape_ stays a `WP_Error`. That is the same split the two
 middleware contracts make, for the same reason: WordPress's REST server serializes
-whatever a callback returns and knows nothing about this framework's responses, so a
-`JsonResponse` returned from a REST callback would emit nothing at all.
+whatever a callback returns and knows nothing about this framework's responses, and
+it does not _send_ one either. A `ResponseInterface` a REST controller returns is
+therefore **unwrapped** by the adapter into a `WP_REST_Response` — its `data()`,
+`status()` and any `headers` — before WordPress sees it.
+
+That unwrapping is what lets one controller contract serve both domains. Without it
+the response object reached `rest_ensure_response()`, which wraps it as opaque data:
+`get_data()` handed back the object, `wp_json_encode()` found no public properties,
+and the endpoint answered **200 with `{}`** — a success status over an empty body,
+with nothing logged, because nothing had actually failed.
 
 `Handler::toRestError()` is that seam, and it is public so a project can reach the
 same decisions without reaching the same shape.

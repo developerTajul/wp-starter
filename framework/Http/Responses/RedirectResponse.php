@@ -169,6 +169,19 @@ final class RedirectResponse implements ResponseInterface
         exit;
     }
 
+    /**
+     * The target address this response redirects to.
+     *
+     * A redirect has no body - the location *is* its content, which is why this
+     * returns the URL rather than null. A caller that reads a response generically
+     * gets something meaningful here instead of an empty payload it would have to
+     * special-case.
+     */
+    public function data(): mixed
+    {
+        return $this->url;
+    }
+
     public function status(): int
     {
         return $this->status;

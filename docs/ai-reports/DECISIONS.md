@@ -745,3 +745,346 @@ the plan template, which has now produced this defect twice.
 **Proposed AGENTS.md change:** none — A17 states the project-bounded handover, conflict, and veto protocol.
 
 **Status:** OPEN — developer review of the A17 wording is welcome.
+
+---
+
+## D-2026-11-15-22 — explicit authorization for the Shared read base
+
+**Step:** `Shared/01` (`docs/ai-reports/10-shared-read-repository-helpers.md`).
+**Type:** RULE CONFLICT (prior H6 boundary vs. developer authorization).
+
+**Situation:** The brief requires adding read helpers to the existing `BaseReadRepository`, while 09 A4/H6 ordinarily halts changes to an existing Shared contract/base. The developer selected option 2 in chat: directly authorize editing the existing base and the relevant rule/plan scope.
+
+**Decision:** Apply the authorization narrowly to `core/Shared/Infrastructure/Repositories/BaseReadRepository.php`, with explicitly named supporting rule/plan documentation. No other existing Shared artifact is authorized. `09` A4 now records this exact-artifact + SCOPE FILES exception; the plan records the developer's authorization.
+
+**Basis:** Developer's explicit instruction in this task; 09 A9 precedence 1. All other AGENTS.md §6 scope boundaries remain in effect.
+
+**Impact:** `BaseReadRepository.php`, rule files `02`, `03`, `09`, skills `module-scaffolder` and `delete-action-builder`, and `docs/ai-plans/action_plan.md`; reversible.
+
+**Proposed AGENTS.md change:** none — the narrow exception is recorded in execution rule 09 and this decision.
+
+**Status:** OPEN — authorization is task-specific.
+
+---
+
+## D-2026-11-15-23 — the audit found dead code but the brief scopes only reporting
+
+**Step:** `Company/02` (`docs/ai-reports/12-company-module-audit-report.md`).
+**Type:** GAP (report-only scope vs. actionable findings).
+
+**Situation:** The audit found a confirmed defect that a scoped implementation step could fix in one edit: `CompanyController::show()` is routed-nowhere dead code that nonetheless returns a stub `['id' => $id]` array to a view expecting five full fields, and `views/company/show.php` reads that array with `$company['name']` while the service that would supply the data returns a `CompanyDetailResponseDTO` object. Phase 4 of the brief asks for "a final checklist of remaining tasks", i.e. findings, not repairs. Fixing the view or deleting the method unprompted would be the §6 SCOPE expansion the brief does not authorize.
+
+**Options considered:** (a) fix the dead `show()` method and its view in this step; (b) delete `show()` and `show.php` as unreferenced; (c) report them and stop, per the brief's Phase 4.
+
+**Decision:** (c). Every finding is recorded with its file, line, rule and smallest in-scope correction, so a follow-up brief can apply them one at a time. Two findings the audit could not settle as defects are reported as such rather than as violations: the bulk-delete loop is *not* a §10 breach, because each `deleteCompany()` call already runs inside `executeInTransaction()` — only cross-row atomicity is absent, which the brief never asked for.
+
+**Basis:** §6 SCOPE and 09 A2.1 (CURRENT STEP ONLY); the brief's Phase 4 is "Gap Report Generation" and names the output file, not a repair.
+
+**Impact:** no source file changed by this step; the report and the two trail files only. Fully reversible.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN — the repairs belong in a follow-up brief naming the controller and the view.
+
+---
+
+## D-2026-11-15-24 — the brief's `companies/{id}` cannot address a wp-admin screen
+
+**Step:** `Company/03` (`docs/ai-reports/13-company-details-wiring.md`).
+**Type:** RULE CONFLICT (brief acceptance wording vs. verified framework behaviour).
+
+**Situation:** Acceptance criterion 1 requires `routes/web.php` to register "a GET route for `companies/{id}`". Two verified facts make that unbuildable as written. A bare `Route::get()` in `web.php` is stamped `SURFACE_ADMIN_PAGE` (`framework/Routing/WebRouteRegistrar.php:57-60`), and an admin page is resolved by WordPress matching `?page=` against a slug handed to `admin_menu` — a slug is one string with no segments. The module's own `edit` route already encodes this: it is registered as `company-edit` with the id on the query string, and its docblock at `routes/web.php:69-72` says the hidden option exists precisely because the screen is reached by an id on the query string. Separately, `CompanyController::SCREEN_SLUG` is already `companies`, so reusing that slug for show would have collided with the index screen.
+
+**Options considered:** (a) register `companies/{id}` literally and accept a screen that can never be reached — the F-001 failure this step exists to fix; (b) register `company-show` with the id as a query parameter, matching `edit`/`destroy`; (c) switch the screen to the front-end `page()` surface, where placeholders do work, changing the surface the module uses.
+
+**Decision:** (b). The route is `company-show`, named `companies.show`, `hidden: true`, inside the existing `auth` + `capability:manage_options` group. The brief's intent — wire the details action so it is reachable — is met; its literal path is not, because a literal reading produces a dead route.
+
+**Basis:** 09 A9 precedence 3 (specific rule files over a plan's acceptance wording) with the RULE CONFLICT recorded; 02 §6 and the verified `WebRouteRegistrar` source. An acceptance criterion that cannot be satisfied by correct code is the same defect class already recorded twice as D-2026-11-15-09 and D-2026-11-15-19.
+
+**Impact:** `routes/web.php` only; fully reversible, and the slug is one constant if the developer prefers a different name.
+
+**Proposed AGENTS.md change:** none — the plan template should stop expressing a WordPress admin route as a Laravel-style path with a placeholder.
+
+**Status:** OPEN — confirm the slug `company-show`.
+
+---
+
+## D-2026-11-15-25 — `show()` reads the id from the request, not a typed route parameter
+
+**Step:** `Company/03`.
+**Type:** GAP (brief signature vs. the addressing mechanism).
+
+**Situation:** Acceptance criterion 2 requires `CompanyController::show(int $id)`. That signature presumes a framework router injects a path placeholder into the argument, which is how the Laravel build works. In this plugin the id reaches an admin handler as request input: `edit()` and `destroy()` both take `Request $request` and read the id through the private `submittedId()` helper. Passing `int $id` would leave the method with no defined source for its argument once the route carries the id as a query parameter.
+
+**Options considered:** (a) keep `show(int $id)` and let the router bind it; (b) take `Request $request` and reuse `submittedId()`; (c) read `$_GET` directly in the method.
+
+**Decision:** (b). One addressing helper serves three handlers, so the three cannot drift, and the null-id guard is identical to `edit()`'s. Recorded as a GAP rather than a conflict: the brief's signature is not wrong in the abstract, only unavailable in this environment.
+
+**Basis:** 09 A9 precedence 5 (existing codebase convention, verified by reading `CompanyController::edit()` and `submittedId()`); A9 Tier 2.
+
+**Impact:** `CompanyController.php` only; reversible.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-15-26 — mid-step deletion of ten tracked plan files by an external process
+
+**Step:** `Company/03`.
+**Type:** RULE ERROR (environment).
+
+**Situation:** During the C2 scope audit, `git status --porcelain` showed ten unstaged deletions (` D`) of tracked files under `docs/ai-plans/` — files this session listed present, with sizes and timestamps, at its start. No command run in this session deletes files: the session's commands were read-only inspection (`git check-ignore`, `git ls-files`, `ls`, `find`, `grep`, `php -l`, `git status`, `git diff --check`) plus four `Write` and four `Edit` calls confined to the step's SCOPE FILES, the brief and the reports. The likely cause is an automated sync or cleanup process outside this session.
+
+**Options considered:** (a) restore from Git and continue; (b) halt and leave the tree for the developer to inspect; (c) restore and additionally record a deviation.
+
+**Decision:** Raised as a Structured HALT under AGENTS.md §6 ("destructive action") and 09 A10 H3/H9, because the premise that the working tree was intact had failed and earlier steps' inputs might not be intact. The developer confirmed the cause was external, not a destructive action on the agent's part, and explicitly authorized `git restore docs/ai-plans/*.md`. Ten files were restored; `git status` then showed zero deletions and no code file was affected. The incident is recorded here as (c) as well, so a future session knows the tree was disturbed.
+
+**Basis:** AGENTS.md §6 (HALT for a destructive action) and 09 A10 H3/H9; the recovery was performed only on the developer's explicit authorization, per A9 precedence 1.
+
+**Impact:** no source file changed; ten documentation files restored to their committed state. Fully reversible.
+
+**Proposed AGENTS.md change:** none — the cause is environmental, not a rule defect. If recurrences continue, 09 A8 (ENVIRONMENT) may deserve a clause about external processes mutating the tree mid-step.
+
+**Status:** OPEN — monitor for recurrence.
+
+---
+
+## D-2026-11-16-01 — `route()` silently drops parameters for an admin-page surface
+
+**Step:** `Company/04` (`docs/ai-reports/14-company-list-url-refactor.md`).
+**Type:** RULE CONFLICT (brief acceptance wording vs. verified framework behaviour).
+
+**Situation:** Acceptance criterion 2 required edit links to use "`route('companies.edit', ['id' => $company->id])`". Read against the generator's source, that call cannot carry the id. `UrlGenerator::compile()` (`framework/Routing/UrlGenerator.php:159-165`) dispatches on the route's surface, and for `SURFACE_ADMIN_PAGE` it calls `compileAdminPage()` (`:210-215`), which runs `substitute()` and nothing else:
+
+```php
+$slug = $this->substitute($route, $parameters);
+return $this->url('admin_url', 'admin.php?page=' . rawurlencode($slug));
+```
+
+`company-edit` has no path placeholders, so `substitute()` returns the slug unchanged and every key in `$parameters` is discarded. `queryString()` — the method that appends unused parameters — is reached only from `compileFrontEndPage()` (`:274`). The caller therefore receives `admin.php?page=company-edit` with the id gone and **no exception raised**. Corroboration: `grep` for `route('<name>', [` across all of `views/` and `app/` returns zero hits — no surface in this project uses that form.
+
+**Options considered:** (a) implement the criterion literally and ship a broken edit link; (b) move the edit screen to a path-placeholder route so `substitute()` has something to replace — rejected because `company-edit/{id}` is a slug with a segment, which D-2026-11-15-24 established WordPress cannot match; (c) build the address from `route(...)` plus the id in the controller and pass a callable to the view.
+
+**Decision:** Raised as a Structured HALT (A10 H7) before any file was edited. The developer selected Option A/(c) and explicitly amended criterion 2. The address is composed by a new private `CompanyController::recordUrl()`, which chooses the separator from the base and appends `http_build_query(['id' => …])`, and is handed to the view as the `editUrlFor` callable alongside a matching `showUrlFor`.
+
+**Basis:** 09 A9 precedence 1 (the developer's explicit instruction amending the brief) over the criterion's literal wording, with the RULE CONFLICT recorded; the amendment is grounded in verified source rather than preference.
+
+**Impact:** `CompanyController.php` and `views/company/index.php`; the composition logic moved from the template into the controller, so the view composes no URL. Fully reversible.
+
+**Proposed AGENTS.md change:** none for the rules — but a plan template should not express a WordPress admin route as `route('<name>', ['id' => …])`. A one-line warning under 02 §6 would save the next author the discovery. Suggested wording: *"`route('<name>', $params)` carries parameters only for a front-end `page()` or REST route; for an admin-page route the generator drops them silently, so a record id belongs on the query string composed by the caller."*
+
+**Status:** OPEN — confirm the proposed `02` §6 note.
+
+---
+
+## D-2026-11-16-02 — `editScreenUrl()` was collapsed into the shared `recordUrl()`
+
+**Step:** `Company/04`.
+**Type:** GAP (duplicate composition with one owner).
+
+**Situation:** Before this step the same "append the record id to a screen address" logic existed twice: as the `$editUrlFor` closure inside `views/company/index.php:96-106` and as `CompanyController::editScreenUrl()` at `:397-403`. The two were free to drift, and only the controller's copy could be reused by a second screen.
+
+**Options considered:** (a) keep `editScreenUrl()` beside the new helper so both exist; (b) replace `editScreenUrl()` with the shared `recordUrl()` and update its single caller in `edit()`; (c) leave the controller's method alone and add a second helper for `show`.
+
+**Decision:** (b). One private helper now serves three call sites — `edit()`, `editUrlFor()` and `showUrlFor()` — so the composition has one owner. The one caller of the removed method was updated in the same step.
+
+**Basis:** 01 P5 (one reason to change per class) and P3 (simplest thing that satisfies the boundaries); no rule names this method, so A9 Tier 2 judgement.
+
+**Impact:** `CompanyController.php` only; no behaviour change — the composition output is identical, verified by executing the helper directly. Reversible.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-16-03 — the bulk delete loops the single-record port method
+
+**Step:** `Company/05` (`docs/ai-reports/15-company-atomic-bulk-delete.md`).
+**Type:** GAP (where a batch's cardinality belongs).
+
+**Situation:** `deleteMultiple()` has to delete N rows atomically. Two shapes were available: (a) loop `CompanyRepositoryContract::delete(int)` inside the Service's one transaction, or (b) add a bulk method to the write port issuing a single `DELETE ... WHERE id IN (...)`.
+
+**Options considered:** (a) loop the existing single-record method inside one `executeInTransaction()` closure; (b) widen the write port with a `deleteMany(array $ids)` and build the `IN (...)` clause in the adapter; (c) add a separate narrow port for bulk deletes.
+
+**Decision:** (a). 05 R8 states the write port exchanges single records ("Write methods and single-record loads take/return ENTITIES"), and the port is deliberately narrow (ISP). A bulk method added for this one caller would carry a use case's cardinality into the persistence contract, and (c) would add an interface with a single implementation for a single call site. The loop lives in the Service, inside the transaction, which is where the cardinality decision belongs. Atomicity is unaffected: `WpTransactionManager` is a singleton whose depth counter makes the outer `run()` the only frame that issues BEGIN/COMMIT, and the repository's `delete()` opens no frame of its own.
+
+**Basis:** 05 R8 and 01 P5 (ports are small and use-case-shaped); 09 A9 Tier 2 — no rule names the batch shape, and the narrow-port reading is the one the existing contract already follows.
+
+**Impact:** `CompanyCommandService.php` only. The N-round-trip cost is real but bounded by the selection size, and was accepted over widening the write port. Reversible: a bulk port method can be added later without touching the Service's contract.
+
+**Proposed AGENTS.md change:** none — 05 R8 already settles it. If bulk operations become common, a rule naming the accepted pattern (loop in the Service vs. a bulk port method) would remove the judgement call.
+
+**Status:** OPEN — worth a note in 05 if a second module needs a batch.
+
+---
+
+## D-2026-11-16-04 — the REST query vocabulary is translated in the controller, not the mapper
+
+**Step:** `Company/06` (`docs/ai-reports/16-company-rest-api.md`).
+**Type:** GAP (where a channel's query vocabulary belongs).
+
+**Situation:** `CompanyMapper::mapToFilterDTO()` reads the page number from `paged`, which is WordPress's key for an admin list table and the right name on a wp-admin screen. A REST client sends `page`. Executed against the real mapper, `mapToFilterDTO(['page' => 3])` returned `page=1`: the parameter was ignored and the endpoint answered 200 with the wrong rows — a wrong answer rather than an error, which is the failure mode nobody reports.
+
+**Options considered:** (a) widen `mapToFilterDTO()` to read `page` as well; (b) translate the key in the API controller before the mapper sees it; (c) accept only `paged` on the API and document it.
+
+**Decision:** (b). `CompanyMapper` is Core Application code shared by every channel, and `paged` is the name the web surface already relies on; teaching it a second channel's spelling would put a delivery concern inside a mapper that three surfaces call. The translation therefore happens in `CompanyController::listCriteria()`, at the boundary that owns the query vocabulary, and `paged` still wins when both are sent. (c) was rejected because it makes a conventional spelling silently wrong for every client.
+
+**Basis:** AGENTS.md §2 (delivery owns its channel's input shape) and 06 T7 (delivery: validate → mapper → one service method); 04 STEP 5 keeps the mapper's contract unchanged. A9 Tier 2 — no rule names the query key.
+
+**Impact:** `app/Http/Controllers/Api/CompanyController.php` only. Reversible; the mapper and its contract are untouched.
+
+**Proposed AGENTS.md change:** none for the rules. A plan or rule template would benefit from one line: *"a delivery layer that reads a query string names its own parameters and translates them for the Mapper; do not widen a Core mapper to accept one channel's spelling."*
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-16-05 — the `PaginatedResult` acceptance item was already satisfied
+
+**Step:** `Company/06`.
+**Type:** AMBIGUOUS BRIEF (an instruction to introduce something that already exists).
+
+**Situation:** Phase 3.1 requires the `index` method to "use a framework-agnostic `PaginatedResult<T>` class" instead of Eloquent's `LengthAwarePaginator`. Both already hold: `Core\Shared\Domain\DataObjects\PaginatedResult` exists and `CompanyQueryService::getPaginatedCompanies()` already returns it inside a `Result`. `grep -rn "LengthAwarePaginator"` across the project returns zero hits — no paginator was ever in use, so there was nothing to replace.
+
+**Options considered:** (a) treat the item as already met and say so; (b) create a second `PaginatedResult` under `app/` to "satisfy" the brief; (c) add a wrapper type around the existing one.
+
+**Decision:** (a). (b) and (c) would each create a duplicate of a Shared kernel type — the AGENTS.md §6 FILE EXISTENCE GUARD failure class — to satisfy an instruction whose intent is already in force. The controller reads `$page->items()` and `$page->meta()`, which is the class the phase asks for.
+
+**Basis:** AGENTS.md §6 (a second file at an occupied path is the worst scope violation) and §3 (Shared Application is FROZEN and ports unchanged). A9 Tier 2.
+
+**Impact:** no file created; the report records the item as met with evidence.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN — the brief's wording implies the class was missing; it was not.
+
+---
+
+## D-2026-11-16-06 — the API capability is read from the admin controller
+
+**Step:** `Company/06`.
+**Type:** GAP (one policy, two surfaces).
+
+**Situation:** The admin screens gate on `CompanyController::CAPABILITY` (`'manage_options'`). The REST surface needs the same authorization, and the obvious spelling is a second literal in the new middleware.
+
+**Options considered:** (a) restate `'manage_options'` in `RequireCompanyManage`; (b) read the constant from the admin controller; (c) move the constant to a new shared location both surfaces import.
+
+**Decision:** (b). The API endpoint edits the same records the screens edit, so the two must admit the same population; reading the one constant means they cannot drift. (a) permits a future edit to one string and not the other — after which a user who can change a company in wp-admin is refused by the endpoint that changes it, which is a bug nobody looks for. (c) would add a type whose only content is one string, and would leave the admin controller's existing public constant dangling.
+
+**Basis:** 01 P5 (one reason to change) and the "narrowest capability covering the operation" reasoning already recorded in `RequireLeadRead`. A9 Tier 2 — no rule names where a shared capability constant lives.
+
+**Impact:** `app/Http/Middleware/RequireCompanyManage.php` importing `App\Http\Controllers\Admin\CompanyController`. Both are `App\` delivery classes, so the import crosses no zone boundary. Reversible.
+
+**Proposed AGENTS.md change:** none.
+
+**Status:** OPEN.
+
+---
+
+## D-2026-11-16-07 — `Company/07` closes as already-satisfied; "(with filters)" is inapplicable
+
+**Step:** `Company/07` (`docs/ai-reports/17-company-update-list-verification.md`).
+**Type:** RULE CONFLICT (a brief whose SCOPE FILES cannot reach its own GOAL).
+
+**Situation:** The step's GOAL is "Implement Update and Paginated List (with filters) endpoints", and its ACCEPTANCE asks `index()` to build a `CompanyFilterDTO` from request parameters. Both endpoints already existed from `Company/06`, so acceptance items 1, 2 and 4 were met on arrival and item 3 was met in substance. The "filters" half was not: `CompanyFilterDTO` and `CompanyFilter` carry only `perPage` and `page`. A sweep of every other module showed `Company` is the only module whose filter has no criteria — `Lead` carries `status`/`source`/`search`, `Contact` `search`, `Deal` `pipelineId`/`dealStageId`, `Activity` six fields. Building one would need `CompanyFilter` and `CompanyFilterDTO` (both FROZEN, AGENTS.md §3) plus `CompanyMapper` and `CompanyQueryContract`/`WpCompanyReadRepository` — four artifacts the brief's SCOPE FILES did not name, and three modes in one step.
+
+**Options considered:** (a) close the step as already-satisfied and treat "(with filters)" as inapplicable; (b) build real filters, expanding scope to the FROZEN Domain/Application artifacts and the write-adjacent read port; (c) implement filtering in the controller by post-filtering a page in delivery.
+
+**Decision:** (a), on the developer's explicit instruction after the conflict was raised as a Structured HALT. (b) was the honest reading of the GOAL but exceeded the authorized scope and would have edited FROZEN files without authorization; (c) was rejected on principle before the developer chose, because post-filtering a returned page yields the wrong rows and a `total` that contradicts them while putting a query concern in delivery. The developer authorized closing the step, directed that no filter code be written and no FROZEN file touched, and confirmed `getPaginatedCompanies()` as the fulfilled pagination requirement.
+
+**Basis:** `09 A10` (halt rather than expand scope) and `09 A4` (changing an EXISTING FROZEN or Shared artifact requires the developer to authorize that exact artifact and the brief to list it in SCOPE FILES); AGENTS.md §3 (FROZEN folders) and §6 (SCOPE). A9 precedence 1 — the developer's explicit instruction resolves the conflict.
+
+**Impact:** no source file created, edited or deleted. `routes/api.php`, `app/Http/Controllers/Api/CompanyController.php` and both `CompanyQueryService*` files are byte-identical to their `Company/06` state. `git status --porcelain` is unchanged from the previous step apart from the two trail files and this report. Fully reversible.
+
+**Proposed AGENTS.md change:** none for the rules — they already forbid this scope expansion. A brief-authoring note would help: *"a step brief whose GOAL names a capability must list in SCOPE FILES every artifact that capability requires; a filter expressed in Domain/Application is not reachable from a delivery-only scope."*
+
+**Status:** OPEN — the developer accepted the module shipping without list filters.
+
+---
+
+## D-2026-11-16-08 — the REST `{}` defect is fixed in the framework, not in the Company controller
+
+**Step:** `Company/08` (`docs/ai-reports/18-company-rest-empty-body-diagnosis.md`).
+**Type:** GAP (which layer owns terminating a REST response).
+
+**Situation:** `GET /wp-json/wp-mini-laravel/v1/companies` answers **200** with body `{}` while `leadbridge_companies` holds rows. The cause is not in the module: `CompanyController` returns a `Framework\Http\Responses\JsonResponse`, the REST publication path never calls `send()` on it and never unwraps it (`Router::dispatchTo()` at `framework/Routing/Router.php:398` and `RestApiRouterAdapter::destination()` at `framework/Routing/Adapters/RestApiRouterAdapter.php:247` both hand the object straight back), so WordPress's `rest_ensure_response()` wraps the *object* in `new WP_REST_Response($object)`, `get_data()` returns it, and `wp_json_encode()` emits `{}` because `JsonResponse` has only private properties. The web adapter *does* own sending (`WordPressRouterAdapter.php:646,678,809,868`), so the two domains disagree about who terminates the request. `LeadController` — the pattern `CompanyController` followed — is broken identically and was never caught because its `index()` returns hardcoded sample rows.
+
+**Options considered:** (a) fix in `framework/` with a REST normalizer (adapter-local at dispatch, or centrally on `rest_request_after_callbacks`) so a callback's `ResponseInterface` becomes a `WP_REST_Response` before WordPress serializes it; (b) change the delivery convention so REST controllers return plain arrays / `JsonResource` and never a `JsonResponse`, updating `LeadController`, `CompanyController` and the `make:controller` REST stub; (c) leave it and document it.
+
+**Decision:** **not yet taken — this is a Structured HALT.** (a) requires a `framework/` edit, which AGENTS.md §2 forbids for a module task and §6 makes a hard stop; (b) needs no framework edit but changes the REST contract across every controller and abandons `ResponseInterface` on REST; (c) is unacceptable because it leaves a silent `{}` under a success status. The three options and their trade-offs were reported, and the developer's choice is what this decision is waiting on. No file was edited in this step.
+
+**Basis:** AGENTS.md §2 ("Needed framework feature missing: HALT… A module task NEVER edits `framework/` or `vendor/`"), §6 (HALT for a needed change in `framework/`), and `09 A10` (Structured HALT with 2–3 options rather than an unauthorized fix). A9 precedence 1 — the developer's explicit instruction is required to resolve it.
+
+**Impact:** none to source. This report was the only file created; `git status` is otherwise unchanged by this step. Fully reversible.
+
+**Proposed AGENTS.md change:** none for the rules — they already forbid this fix. Two adjacent notes would help: *"a framework response type is only ever sent by the adapter that owns its domain; a controller returning `ResponseInterface` on the REST domain is a framework defect, not a delivery mistake"*, and the generator side — *"a `make:controller` REST stub must not emit a return type the REST adapter cannot render."*
+
+**Status:** OPEN — awaits the developer's choice between (a), (b) and (c).
+
+---
+
+## D-2026-11-16-09 — the REST adapter unwraps a `ResponseInterface`; `data()` joins the contract
+
+**Step:** `Framework/01` (authorized JOB F, resolving `D-2026-11-16-08`).
+**Type:** GAP (which layer unwraps a response type, and whether the body is readable).
+
+**Situation:** `D-2026-11-08`'s `{}`-under-200 defect had to be fixed in `framework/`. The controller returns a `ResponseInterface`; the web adapter *sends* one (`WordPressRouterAdapter`) while the REST adapter returned it straight to WordPress, which wrapped the object in `new WP_REST_Response($object)` and JSON-encoded `get_data()`. The contract declared only `send()` and `status()`, so nothing could read a body generically — the adapter had no way to unwrap even if it tried.
+
+**Options considered:** (a) unwrap in the REST adapter in `destination()`, and add `data(): mixed` to `ResponseInterface` so the body is readable (the developer's choice); (b) unwrap centrally on WordPress's `rest_request_after_callbacks` filter; (c) read the body through `method_exists` and leave the contract at two methods.
+
+**Decision:** (a). The adapter is the boundary that owns its domain's rendering, and a global filter would have to reconstruct the status/header mapping for every REST route in the process, including other plugins'. (c) was rejected because it weakens the guarantee for the exact operation the method exists to perform — the contract would still not promise a readable body, so the next adapter would repeat the guess. Adding `data(): mixed` is a **breaking change** to a documented public interface (F4), taken deliberately and recorded here: `HtmlResponse`, `LayoutResponse` and `RedirectResponse` gained it (returning markup, the child's data, and the redirect target respectively); `JsonResponse` and `ViewResponse` already had it. All five verified.
+
+**Basis:** AGENTS.md §2 (FRAMEWORK mode authorized by the developer for this step) and 10 F1/F4 (adapters translate; a contract change is SemVer-relevant and recorded). The alternative was left documented. Non-`ResponseInterface` returns are passed through untouched, so arrays, `WP_REST_Response` and this class's own `WP_Error` failure paths are unaffected — re-wrapping them would have changed working endpoints.
+
+**Impact:** `framework/Http/Contracts/ResponseInterface.php`, `framework/Http/Responses/{Html,Layout,Redirect}Response.php`, `framework/Routing/Adapters/RestApiRouterAdapter.php` (new private `toRestResponse()` / `responseHeaders()`), and `README.md`. `app/` and `core/` were **not** touched — no controller edit was needed, since returning `JsonResponse` is now correct. Proven by execution: against the real `JsonResponse` class the body goes from `{}` to the full payload. Reversible.
+
+**Proposed AGENTS.md change:** none. §2 and F1 already place this. Worth a line in 10 F2's differences list: *"a REST controller may return a `ResponseInterface`; the REST adapter unwraps it into a `WP_REST_Response` rather than requiring `WP_REST_Response` directly."*
+
+**Status:** OPEN — the `data()` contract addition is a breaking change for any third-party implementer, and is recorded for the changelog.
+
+---
+
+## D-2026-11-16-10 — the REST unwrap is ported to `Router`, the router that actually publishes
+
+**Step:** `Framework/02` (`docs/ai-reports/19-rest-response-unwrap-live-path.md`).
+**Type:** GAP (a fix applied to a sibling of the live object).
+
+**Situation:** After `Framework/01`, `GET /wp-json/wp-mini-laravel/v1/companies` still answered **200** with `{}`. `Framework/01` added `toRestResponse()` to `RestApiRouterAdapter`, which is bound (`app/Providers/RouteServiceProvider.php:55`) but never fed routes and never asked to publish: the live REST path is `framework/Routing/RouteServiceProvider.php:107-124`, which resolves **`Router`**, loads `routes/api.php` into it, and calls `registerRoutes()`. `Router::dispatchTo()` hands the controller's raw return value to WordPress (`framework/Routing/Router.php:398`), so `rest_ensure_response()` wrapped the response *object* and `wp_json_encode()` emitted `{}`. `RestApiRouterAdapter::flush()` has zero callers; `'router.api'` is read only by `route:list`. `D-2026-11-16-09`'s "proven by execution" was true of the adapter in isolation — correct code on a path no request travels.
+
+**Options considered:** (1) port the same unwrap into `Router`, the object actually publishing; (2) route REST through `RestApiRouterAdapter` and retire `Router`'s REST role; (3) unwrap centrally on `rest_post_dispatch`.
+
+**Decision:** (1), on the developer's explicit choice. Smallest correct fix, contained in `Router.php`, fixes every REST endpoint at once. (2) is the right long-term shape — it removes the duplicate implementation this defect grew from — but it is a migration across `route:list`, `RouteLoader` and `NamedRoutes`, not a bug fix; recorded as the recommended follow-up step. (3) would re-derive status/header mapping for every REST route in the process, including other plugins'. `toRestResponse()` and `responseHeaders()` on `Router` mirror the adapter's verbatim so the two cannot drift while both exist. `dispatch()` wraps its result **outside** the `withHttpRequest()` closure, leaving the request-scoped binding untouched; `dispatch()` has one caller, the REST callback, so web routing is unreachable from the change.
+
+**Basis:** AGENTS.md §2 (FRAMEWORK mode, authorized by the developer for this step) and §6; 10 F1 (adapters translate). A9 precedence 1 — the developer's explicit instruction resolved the same halt raised in `D-2026-11-16-08`.
+
+**Impact:** `framework/Routing/Router.php` only (imports, `dispatch()`, two new private methods, corrected class docblock). `core/`, `app/`, `routes/` and the adapter were **not** touched. Verified by execution against the real edited class: the list payload goes from `{}` to the full body, with 201/`Location`, 204/null and pass-through of non-`ResponseInterface` values all confirmed. `php -l` clean. Reversible.
+
+**Not verified:** no live WordPress request was run. `LeadController::index()` still returns hardcoded sample rows — a separate defect, out of scope.
+
+**Proposed AGENTS.md change:** none for the rules. A step-authoring note would help: *"when a fix is authorized in `framework/`, the brief must name the object the runtime actually resolves — a defect proven against a class is not fixed until the publishing path is identified, and a sibling implementation of the same behaviour is the trap."*
+
+**Status:** OPEN — the duplicate `toRestResponse()` in two routers is deliberate and temporary; collapsing it (option 2) is recommended as its own step.
+
+---
+
+## D-2026-11-16-11 — the unported modules must be ported or removed; the half-ported state is not a third option
+
+**Step:** `Review/01` (`docs/ai-reports/20-full-project-review.md`).
+**Type:** GAP (a port that was started module by module and never finished, over a shared base that has since moved).
+
+**Situation:** Only `Company` is ported, wired and reachable. `Lead` is `$wpdb`-backed but unwired and off the shared bases. `Activity`, `Auth`, `Contact`, `Dashboard`, `Deal`, `Pipeline` still hold Eloquent adapters in `core/*/Infrastructure` (20 files, 16 unresolvable FQCNs), and two of them are fatal at class load: `ActivityWriteRepository::write()` and `DealWriteRepository::write()` are `private` against `BaseWriteRepository::write()`'s `protected`. Six required shared ports have no WordPress adapter and `ClockContract` does not exist. This review is read-only and does not choose between the remedies.
+
+**Options considered:** (a) port the seven modules one at a time on the `Company` template — highest value, seven authorized steps, the port audit can then run on the whole tree; (b) delete the unported modules from the tree until they are ported — removes the fatals and the false impression of a working feature set, loses no working behaviour (none of it can run), and makes the port a fresh start rather than a repair; (c) leave them and only stop the fatals — cheapest, keeps `Core\User` and `App\Models` references alive and guarantees the next base-method change breaks them again.
+
+**Decision:** **not yet taken — this is a Structured HALT.** Every option needs the developer's authorization: (a) and (b) delete or rewrite files that `docs/ai-plans/` and earlier reports already treat as delivered; (c) is a known-inadequate stopgap. The choice also determines whether `Core\User`, which five modules reference and which does not exist, is created or the references are dropped.
+
+**Basis:** AGENTS.md §3 (FROZEN folders port unchanged; a module is ported or it is not), §6 (HALT rather than expand/delete out of scope), §14 (checklist assumes the port audit ran); 06 T8/T9. A9 precedence 1 — the developer's instruction resolves it.
+
+**Impact:** none. This review edited no source, created only its report and this entry, and appended one `PROJECT-LOG.md` row. Reversible.
+
+**Proposed AGENTS.md change:** none for the rules. Two step-authoring notes are recorded in the report §9 (base-change class-load sweep; autoload scan in every porting acceptance).
+
+**Status:** OPEN — awaits the choice between porting (a), pruning (b) and the stopgap (c), and a decision on `Core\User`.

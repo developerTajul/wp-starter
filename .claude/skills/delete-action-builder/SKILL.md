@@ -325,7 +325,7 @@ no `$fillable`, and no `findRecord()`. Both base classes sit over `$wpdb`
 | --- | --- | --- |
 | `AbstractWpRepository` | Shared, Infrastructure | connection base: `db()`, `tableName()`, `escapeIdentifier()`. No read/write method. |
 | `BaseWriteRepository` | Shared, Infrastructure | extends the above: `insert()`, `write()`, `deleteRecord()`, `findRecordForUpdate()`, `rowExists()`, duplicate handling. |
-| `BaseReadRepository` | Shared, Infrastructure | currently empty; carries no write method, so the read/write boundary holds by *inheritance*, not discipline. |
+| `BaseReadRepository` | Shared, Infrastructure | shared read helpers `findRecordById()` and `rowExists()`; carries no write method, so the read/write boundary holds by *inheritance*, not discipline. |
 
 Declare on the contract — the port takes the **id** and returns `void`:
 
